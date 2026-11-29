@@ -418,10 +418,10 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
               {db.review.slice(0, 60).map((r) => (
-                <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : '#e3e7df' }}>
+                <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : 'var(--line)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <b>{r.merchant}</b>
-                    <b style={{ color: r.kind === 'income' ? '#1fa463' : '#1f2a24' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
+                    <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
                   <div className="sub">{r.date} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word' }}>{r.raw}</div>

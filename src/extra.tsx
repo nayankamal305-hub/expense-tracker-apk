@@ -32,7 +32,7 @@ export function TxnDetail({ t, db, close, edit }: { t: Txn; db: DB; close: () =>
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-title">{t.merchant}</div>
-        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? '#1fa463' : '#1f2a24' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
+        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
         <div className="sub" style={{ marginTop: 6 }}>
           <span className="dotc" style={{ background: categoryColor(db, t.category) }} /> {t.category}
         </div>
@@ -211,7 +211,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       <div className="greet">Friends & settle up</div>
       <div className="card">
         <div className="stat-label">Friends owe you</div>
-        <div className="stat-val" style={{ color: '#2a9d6e' }}>{fmtINR(grand)}</div>
+        <div className="stat-val" style={{ color: 'var(--accent)' }}>{fmtINR(grand)}</div>
         <div className="sub">Split any transaction with up to 9 people (add sheet, or tap a transaction, Edit). Tap Settled when a friend pays you back.</div>
       </div>
       {owed.length === 0 && <div className="empty">Nobody owes you anything right now.</div>}
