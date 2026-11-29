@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
-import { fmtINR, saveDB, todayStr, uid } from './store';
+import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
 import { applyUpgrades } from './google';
 import { isDup } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
