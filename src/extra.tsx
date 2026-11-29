@@ -46,7 +46,7 @@ export function TxnDetail({ t, db, close, edit }: { t: Txn; db: DB; close: () =>
         {t.splits && t.splits.length > 0 && (
           <div className="card">
             <div className="card-title">Split with {t.splits.length} {t.splits.length === 1 ? 'person' : 'people'}</div>
-            {t.splits.map((s, i) => <div key={i} className="kv"><span>{s.name}</span><b>{fmtINR(s.share)} {s.settled ? '✓' : 'pending'}</b></div>)}
+            {t.splits.map((s, i) => <div key={i} className="kv"><span>{s.name}</span><b>{fmtINR(s.share)} {s.settled ? '✓' : 'pending'} {s.pub ? '📣' : '🔒'}</b></div>)}
           </div>
         )}
         <div className="card">
@@ -137,7 +137,7 @@ export function SplitEditor({ db, update, amount, splits, setSplits }: { db: DB;
 
   function addPeople(c: { name: string; phone?: string }[]) {
     const have = new Set(splits.map((s) => s.name));
-    const add = c.filter((x) => !have.has(x.name)).slice(0, MAX_OTHERS - splits.length).map((x) => ({ name: x.name, phone: x.phone, share: 0, settled: false }));
+    const add = c.filter((x) => !have.has(x.name)).slice(0, MAX_OTHERS - splits.length).map((x) => ({ name: x.name, phone: x.phone, share: 0, settled: false, pub: splits.some((s) => s.pub) }));
     const next = [...splits, ...add];
     setSplits(custom ? next : equalize(next));
   }
@@ -155,6 +155,15 @@ export function SplitEditor({ db, update, amount, splits, setSplits }: { db: DB;
         <div className="seg" style={{ margin: '6px 0' }}>
           <button className={!custom ? 'seg-on' : ''} onClick={() => { setCustom(false); setSplits(equalize(splits)); }}>Equal</button>
           <button className={custom ? 'seg-on' : ''} onClick={() => setCustom(true)}>Custom amounts</button>
+        </div>
+      )}
+      {splits.length > 0 && (
+        <div style={{ margin: '6px 0' }}>
+          <div className="seg" style={{ margin: '6px 0' }}>
+            <button className={!splits.some((s) => s.pub) ? 'seg-on' : ''} onClick={() => setSplits(splits.map((s) => ({ ...s, pub: false })))}>🔒 Private</button>
+            <button className={splits.some((s) => s.pub) ? 'seg-on' : ''} onClick={() => setSplits(splits.map((s) => ({ ...s, pub: true })))}>📣 Public</button>
+          </div>
+          <div className="sub">{splits.some((s) => s.pub) ? 'Public: after saving you can send each friend a WhatsApp with their running due.' : 'Private: only you see this split. Nobody is messaged.'}</div>
         </div>
       )}
       {splits.map((s, i) => (
@@ -179,6 +188,64 @@ export function SplitEditor({ db, update, amount, splits, setSplits }: { db: DB;
         <button className="btn-small" onClick={() => { if (name.trim()) { addPeople([{ name: name.trim() }]); setName(''); } }}>Add</button>
       </div>
       {picker && <ContactPicker chosen={splits.map((s) => s.name)} max={MAX_OTHERS - splits.length} close={() => setPicker(false)} onDone={(c) => { addPeople(c); setPicker(false); }} />}
+    </div>
+  );
+}
+
+
+/* ---------- Public splits: running dues + prefilled WhatsApp message ---------- */
+export function duesFor(db: DB, name: string, onlyPublic: boolean) {
+  let total = 0; const items: string[] = []; let phone: string | undefined;
+  for (const t of [...db.txns].sort((a, b) => (a.date < b.date ? -1 : 1))) for (const s of t.splits || []) {
+    if (s.name !== name || s.settled || s.share <= 0) continue;
+    if (onlyPublic && !s.pub) continue;
+    total += s.share; items.push(`${t.date.slice(5).split('-').reverse().join('/')} ${t.merchant} ${fmtINR(s.share)}`);
+    phone = phone || s.phone;
+  }
+  return { total: round2(total), items, phone };
+}
+function waNumber(p?: string): string | null {
+  if (!p) return null;
+  let d = p.replace(/[^\d+]/g, '');
+  const plus = d.startsWith('+'); d = d.replace(/\D/g, '');
+  if (!plus && d.length === 10) d = '91' + d;
+  if (!plus && d.length === 11 && d.startsWith('0')) d = '91' + d.slice(1);
+  return d.length >= 11 ? d : null;
+}
+export function dueMessage(name: string, total: number, items: string[]) {
+  const shown = items.slice(-10);
+  const more = items.length - shown.length;
+  return `Hi ${name.split(' ')[0]}, your running due to me is ${fmtINR(total)}.\n${more > 0 ? `(+${more} earlier)\n` : ''}${shown.join('\n')}\nTotal due: ${fmtINR(total)}`;
+}
+export async function sendWhatsApp(name: string, total: number, items: string[], phone?: string): Promise<string> {
+  const text = dueMessage(name, total, items);
+  const n = waNumber(phone);
+  if (!n) { try { await Share.share({ text, dialogTitle: `Send to ${name}` }); } catch { /* cancelled */ } return `${name} has no phone number saved, so I opened the share sheet. Pick WhatsApp and the contact.`; }
+  window.open(`https://wa.me/${n}?text=${encodeURIComponent(text)}`, '_blank');
+  return '';
+}
+
+export function WaSheet({ db, names, close }: { db: DB; names: string[]; close: () => void }) {
+  const [msg, setMsg] = useState('');
+  useBack(true, close);
+  return (
+    <div className="sheet-backdrop" onClick={close}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title">Tell your friends their due</div>
+        <div className="sub">Public split saved. One tap opens WhatsApp with the message already written; you press send.</div>
+        {names.map((n) => {
+          const d = duesFor(db, n, true);
+          return (
+            <div key={n} className="card" style={{ margin: '8px 0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{n}</b><b>{fmtINR(d.total)}</b></div>
+              <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{d.items.slice(-5).join('\n')}</div>
+              <button className="btn-primary" onClick={async () => setMsg(await sendWhatsApp(n, d.total, d.items, d.phone))}>Send on WhatsApp</button>
+            </div>
+          );
+        })}
+        {msg && <div className="notice">{msg}</div>}
+        <button className="btn-ghost" onClick={close}>Not now</button>
+      </div>
     </div>
   );
 }
@@ -218,10 +285,11 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       {owed.map((o) => (
         <div key={o.name} className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{o.name}</b><b>{fmtINR(o.total)}</b></div>
-          <div className="sub">{o.items.length} unsettled {o.items.length === 1 ? 'split' : 'splits'}</div>
+          <div className="sub">{o.items.length} unsettled {o.items.length === 1 ? 'split' : 'splits'}{duesFor(db, o.name, true).total < o.total ? ` · ${fmtINR(o.total - duesFor(db, o.name, true).total)} private` : ''}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             <button className="btn-small" onClick={() => settle(o.name)}>✓ Settled</button>
             <button className="btn-small" onClick={() => remind(o)}>📤 Remind</button>
+            {duesFor(db, o.name, true).total > 0 && <button className="btn-small" onClick={async () => { const d = duesFor(db, o.name, true); setMsg(await sendWhatsApp(o.name, d.total, d.items, d.phone)); }}>💬 WhatsApp due {fmtINR(duesFor(db, o.name, true).total)}</button>}
           </div>
         </div>
       ))}

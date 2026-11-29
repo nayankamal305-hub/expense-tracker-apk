@@ -16,7 +16,7 @@ import {
 } from './store';
 import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
-import { TxnDetail, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
+import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
@@ -44,6 +44,7 @@ export default function App() {
   const [showReview, setShowReview] = useState(false);
   const [undo, setUndo] = useState<Txn | null>(null);
   const [detail, setDetail] = useState<Txn | null>(null);
+  const [waNames, setWaNames] = useState<string[]>([]);
   const dbRef = useRef(db);
   dbRef.current = db;
 
@@ -192,12 +193,15 @@ export default function App() {
         <button className={tab === 'more' || screen !== null ? 'nav-on' : ''} onClick={() => { setTab('more'); setScreen(null); }}>☰<span>More</span></button>
       </nav>
 
+      {waNames.length > 0 && <WaSheet db={db} names={waNames} close={() => setWaNames([])} />}
+
       {showAdd && (
         <AddSheet
           db={db}
           update={update}
           prefill={prefill}
           editing={editing}
+          onPublic={(n) => setWaNames(n)}
           close={() => setShowAdd(false)}
         />
       )}
@@ -218,7 +222,7 @@ export default function App() {
 
 /* ---------- Add / edit transaction ---------- */
 
-function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
+function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
   const [kind, setKind] = useState<'expense' | 'income'>(editing?.kind || prefill?.kind || 'expense');
   const [amount, setAmount] = useState(editing ? String(editing.amount) : prefill?.amount ? String(prefill.amount) : '');
   const [merchant, setMerchant] = useState(editing?.merchant || prefill?.merchant || '');
@@ -303,6 +307,8 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
       return next;
     });
     close();
+    const pubNames = splits.filter((s) => s.pub && !s.settled && s.share > 0).map((s) => s.name);
+    if (pubNames.length) setTimeout(() => onPublic?.(pubNames), 250);
   }
 
   return (

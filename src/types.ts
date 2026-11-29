@@ -6,6 +6,7 @@ export interface SplitShare {
   phone?: string;
   share: number;
   settled: boolean;
+  pub?: boolean; // Public: friend is told their running due on WhatsApp. Private (default): only you see it.
 }
 
 export interface SplitGroup {
