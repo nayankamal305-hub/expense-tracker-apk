@@ -66,13 +66,22 @@ export function emptyDB(): DB {
   };
 }
 
+import { reparseSaved } from './parse';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return emptyDB();
     const db = JSON.parse(raw) as DB;
     if (!db || db.v !== 1) return emptyDB();
-    return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
+    const out = { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
+    if (!localStorage.getItem('fix_kind_v19b')) {
+      // one-time: re-read saved SMS/email items with the corrected parser (wrong income/expense type, noisy payee names)
+      out.txns = out.txns.map((t) => reparseSaved(t).item);
+      out.review = out.review.map((t) => reparseSaved(t).item);
+      localStorage.setItem('fix_kind_v19b', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
+    return out;
   } catch {
     return emptyDB();
   }

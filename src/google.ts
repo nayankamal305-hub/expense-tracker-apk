@@ -118,7 +118,7 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) continue;
         const ts = Number(msg.internalDate) || Date.now();
-        p.date = toDateStr(new Date(ts));
+        if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(`${subj}. ${text}`)) p.date = toDateStr(new Date(ts));
         if (known.some((k) => k.raw === p.raw || sameTxn(k, p))) continue;
         const it = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
         items.push(it);

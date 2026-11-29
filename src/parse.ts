@@ -1,7 +1,7 @@
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { ReviewItem, Txn } from './types';
-import { uid, todayStr } from './store';
+import { uid, todayStr, cleanText } from './store';
 
 export interface ParsedTxn {
   kind: 'expense' | 'income';
@@ -25,39 +25,19 @@ const BANK_HINTS = [
 export function parseBankSMS(body: string): ParsedTxn | null {
   const text = body.replace(/\s+/g, ' ').trim();
   const lower = text.toLowerCase();
-  const isMoney = /debited|credited|spent|paid|received|withdrawn|deposited|txn|transaction|upi|neft|imps/.test(lower);
+  const isMoney = /debited|credited|spent|paid|received|withdrawn|deposited|txn|transaction|upi|neft|imps|\bdr\b|\bcr\b|\bsent\b|credit card|debit card|purchase/.test(lower);
   if (!isMoney) return null;
 
   // Amount: Rs. 1,234.56 / INR 1234 / Rs 1234
-  const amtMatch = text.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const amtMatch = text.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) || text.match(/\b(?:debited|credited|sent|paid|spent|withdrawn)\s+(?:by|for|with|of)?\s*([\d,]+(?:\.\d{1,2})?)/i);
   if (!amtMatch) return null;
   const amount = parseFloat(amtMatch[1].replace(/,/g, ''));
   if (!amount || amount <= 0) return null;
 
-  const isCredit = /credited|received|deposited|refund|\bcr\b/.test(lower) && !/debited|spent|withdrawn|purchase/.test(lower);
-  const kind: 'expense' | 'income' = isCredit ? 'income' : 'expense';
-
-  // Merchant: after "at", "to", "via", "towards", "for", "from"
-  let merchant = '';
-  const STOP = /^(your|you|the|a|an|my|our|this|that|account|a\/c|ac|bank|card|credit|debit|sbi|rs|inr|date|dated|ref|upi|txn|transaction|information|info|details|any|further|more|us|customer|contact|call|branch)\b/i;
-  const tidy = (x: string) => x
-    .replace(/^(vpa|upi)\s+/i, '')
-    .replace(/@\S*/, '')
-    .replace(/\s*\b(on|dated?|ref|upi|txn|a\/c|bal|avl|available|via|using|from|towards|for)\b.*/i, '')
-    .replace(/[^A-Za-z0-9 .&'_-]/g, '')
-    .trim();
-  const kw = /\b(at|to|via|towards|for)\s+([A-Za-z0-9][A-Za-z0-9 .&'_@-]{1,40})/gi;
-  let km: RegExpExecArray | null;
-  while ((km = kw.exec(text))) {
-    if (STOP.test(km[2].trim())) { kw.lastIndex = km.index + km[1].length; continue; }
-    const c = tidy(km[2]);
-    if (c.length >= 2) { merchant = c; break; }
-  }
-  if (!merchant) {
-    const m2 = text.match(/(?:from)\s+([A-Za-z0-9][A-Za-z0-9 .&'_-]{1,40})/i);
-    if (m2) merchant = m2[1].replace(/\s*(on|dated?|ref|upi|txn|a\/c|bal|avl|available).*/i, '').trim();
-  }
-  if (!merchant) merchant = isCredit ? 'Bank credit' : 'Bank debit';
+  if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
+  const kind = detectKind(text);
+  const isCredit = kind === 'income';
+  const merchant = extractMerchant(text, isCredit) || (isCredit ? 'Bank credit' : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
   let date = todayStr();
@@ -77,6 +57,155 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   return { kind, amount, merchant: merchant.slice(0, 60), category: guessCategory(merchant, kind), date, raw: text };
 }
 
+/** Money direction: the EARLIEST direction cue in the message wins (the first sentence of every bank alert states it). */
+export function detectKind(text: string): 'expense' | 'income' {
+  const dr = /\b(?:debited|debit(?!\s*card)|dr|sent|paid|spent|withdrawn|purchase[d]?|deducted|charged|trf|transferred|payment\s+to)\b/ig;
+  const cr = /\b(?:credited|credit(?!\s*card)|cr|received|deposited|refund(?:ed)?|reversal|cashback|salary)\b/ig;
+  const d = text.search(new RegExp(dr.source, 'i'));
+  const c = text.search(new RegExp(cr.source, 'i'));
+  if (d < 0 && c < 0) return 'expense';
+  if (c < 0) return 'expense';
+  if (d < 0) return 'income';
+  return d <= c ? 'expense' : 'income';
+}
+
+const NOISE = /^(your|you|the|a|an|my|our|this|that|account|a\/c|ac|bank|card|credit|debit|rs|inr|date|dated|ref|refno|upi|txn|transaction|information|info|details|any|further|more|us|customer|contact|call|branch|vpa|payee|beneficiary|merchant|not|if|is|has|was|on|in)$/i;
+function titleCase(x: string): string {
+  const up = x === x.toUpperCase() || x === x.toLowerCase();
+  let out = up ? x.split(' ').map((w) => (w.length <= 2 && up && x !== x.toLowerCase() ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ') : x;
+  out = out.replace(/\s+(limited|ltd|pvt|private|llp)\b\.?/gi, '').replace(/\s+(limited|ltd|pvt|private)\b\.?/gi, '').trim();
+  return out || x;
+}
+function cleanName(x: string): string {
+  let n = x.split(/\.(?:\s|$)/)[0];
+  n = n.replace(/\b\d{6,}\b/g, ' ').replace(/@\S*/g, ' ').replace(/[^A-Za-z0-9 .&'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  n = n.replace(/^(vpa|upi|p2m|p2a|to|mr|mrs|ms)\s+/i, '').replace(/\s+(on|dated?|ref|refno|upi|txn|a\/c|bal|avl|available|via|using|if|is|has|was|to|for|your|the|from|with|dr|cr|rrn|utr|id|number|no|mob|not|amount|credited|debited|thank|call|info|will|ending|xx\w*)\b.*$/i, '').replace(/[ .]+$/, '').trim();
+  return n;
+}
+function vpaName(vpa: string): string {
+  const local = vpa.split('@')[0].replace(/[._-]+/g, ' ').replace(/\d{5,}/g, ' ').replace(/\s+/g, ' ').trim();
+  return local;
+}
+/** Who the money went to / came from, from real Indian bank alert formats. */
+export function extractMerchant(text: string, credit: boolean): string {
+  const t = text.replace(/\s+/g, ' ');
+  const ok = (n: string) => n.length >= 2 && !NOISE.test(n.split(' ')[0]) && !/^\d+$/.test(n);
+  let m: RegExpMatchArray | null;
+  if (credit && /payment[^.]{0,30}received[^.]{0,40}credit card|credit card[^.]{0,40}payment[^.]{0,20}received/i.test(t)) return 'Credit card payment';
+  // UPI/P2M/123456789012/PAYEE NAME   or   UPI-123456789012-PAYEE  or  Info: UPI/CR/123/NAME
+  m = t.match(/\bUPI[\/-](?:P2[AM]|CR|DR|MOB)?[\/-]?\s*\d{6,}\s*[\/-]\s*([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  // labelled field: "To Chandraprabha petroleum RRN 123" / "Merchant: X" / "Payee X"
+  m = t.match(/(?:^|[\s.])(?:To|Merchant|Payee|Beneficiary|Paid to|Sent to)\s*:?\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s+(?:RRN|UTR|Ref|UPI Ref|Txn|Transaction ID|Reference)\b/);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  // to/from VPA handle@bank NAME     (HDFC style)
+  m = t.match(/\b(?:to|from|by)\s+(?:VPA\s+)?([A-Za-z0-9._-]+@[A-Za-z0-9.]+)\s*(?:\(([^)]{2,40})\)|([A-Za-z][A-Za-z .&'-]{1,40}?)(?=\s+(?:on|dated?|ref|upi|via|txn|rrn|utr|\.|,|$)|\s*[.,]|$))?/i);
+  if (m) {
+    const nm = cleanName(m[2] || m[3] || '');
+    if (ok(nm)) return titleCase(nm);
+    const v = vpaName(m[1]);
+    if (v.length >= 2 && !/^\d+$/.test(v)) return titleCase(v);
+    if (/^\d{8,}$/.test(m[1].split('@')[0])) return 'UPI ' + m[1].split('@')[0];
+    return 'UPI ' + m[1].split('@')[0];
+  }
+  // trf to NAME Refno / transfer to NAME / paid to NAME / sent to NAME
+  m = t.match(/\b(?:trf|transfer(?:red)?|paid|sent|payment)\s+(?:to|at)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  if (credit) {
+    m = t.match(/\b(?:from|by)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
+    if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  }
+  // card spend: "at MERCHANT on", "towards MERCHANT", "Info: MERCHANT"
+  m = t.match(/\b(?:at|towards|info:?)\s+([A-Za-z0-9][A-Za-z0-9 .&'_*-]{1,40})/i);
+  if (m) { const n = cleanName(m[1].replace(/\*/g, ' ')); if (ok(n)) return titleCase(n); }
+  // generic: first "to X" that is not boilerplate
+  const kw = /\b(?:to|via|for)\s+([A-Za-z0-9][A-Za-z0-9 .&'_@-]{1,40})/gi;
+  let km: RegExpExecArray | null;
+  while ((km = kw.exec(t))) {
+    const n = cleanName(km[1]);
+    if (ok(n)) return titleCase(n);
+  }
+  return '';
+}
+
+/** One short line for lists and details: "Paid ₹250 to Swiggy · 29 Nov 2026". No ref numbers, no boilerplate. */
+export function shortDesc(t: { kind: string; amount: number; merchant: string; date: string; orig?: string; source?: string }): string {
+  const own = detailText(t);
+  if (own) return own;
+  return genDesc(t);
+}
+
+/** All payment details of the message (amount, card, UPI, date, To, RRN...), with greeting, sign-off, footer, links and HTML removed. */
+export function detailText(t: { kind: string; merchant: string; orig?: string }): string {
+  if (!t.orig) return '';
+  let c = cleanText(t.orig).replace(/\b(rs|inr|no|ref|a\/c|avl|bal)\./gi, '$1');
+  // field labels on one line each (flat text from notifications/snippets)
+  c = c.replace(/(?<=\d{2,4})\s+(?=To\s+[A-Z])/g, '\n').replace(/\s+(?=(?:Transaction date|Txn date|Date & time|RRN|UTR|UPI Ref(?:erence)?(?: No)?|Ref(?:erence)? (?:No|Number)|Merchant|Payee|Beneficiary|Card (?:no|number)|Available (?:balance|limit)|Avl (?:bal|limit))\b)/g, '\n');
+  const END = /\s*(?:\b(?:Best|Warm|Kind|Regards|Thanks|Thank you|Sincerely|Team\s+\w+)\b[,!]?|\bTo talk to us\b|\bDo not share\b|\bNever share\b|\bIf you did not\b|\bIf not (?:you|u)\b|\bNot u\b|\bIf this is not\b|\bIf this wasn'?t you\b|\bNot you\b|\bThis is a system\b|\bDigital safety\b|\bUnsubscribe\b|©|\bAll rights reserved\b|\bFor any (?:queries|assistance)\b|\bCustomer care\b)/i;
+  const lines = c.split(/\n+/).map((x) => x.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
+  const out: string[] = [];
+  let started = !lines.some((l) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(l));
+  for (let ln of lines) {
+    if (!started) {
+      // skip subject/brand/greeting lines until the one that carries the amount
+      const am = ln.match(/(?:rs\.?|inr|₹)\s*[\d,]+/i);
+      if (!am) continue;
+      // keep from the amount sentence onward (drop "Dear Customer," style lead-in)
+      const idx = ln.search(/(?:rs\.?|inr|₹)\s*[\d,]+/i);
+      const lead = ln.slice(0, idx).match(/^.*[.!]\s+/);
+      if (lead) ln = ln.slice(lead[0].length);
+      ln = ln.replace(/^(?:(?:hi|hello|dear)\b[^,]{0,30},\s*)+/i, '');
+      started = true;
+    }
+    const e = ln.search(END);
+    if (e === 0) break;
+    if (e > 0) { ln = ln.slice(0, e).trim(); if (ln) out.push(ln); break; }
+    if (/^(https?:|www\.)/i.test(ln)) continue;
+    out.push(ln);
+  }
+  let res = out.join('\n').replace(/\n{2,}/g, '\n').trim();
+  if (!res) return '';
+  const generic = /^bank (debit|credit)$/i.test(t.merchant);
+  const first = t.merchant.toLowerCase().split(' ')[0];
+  if (!generic && first && !res.toLowerCase().includes(first)) res += `\n${t.kind === 'income' ? 'From' : 'To'} ${t.merchant}`;
+  return res.length > 600 ? res.slice(0, 597) + '…' : res;
+}
+function fmtDate(date: string): string {
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const [y, mo, d] = date.split('-').map(Number);
+  return y ? `${d}-${MON[mo - 1]}-${String(y).slice(2)}` : date;
+}
+function genDesc(t: { kind: string; amount: number; merchant: string; date: string }): string {
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const [y, mo, d] = t.date.split('-').map(Number);
+  const ds = y ? `${d} ${MON[mo - 1]} ${y}` : t.date;
+  const amt = '₹' + t.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const generic = /^bank (debit|credit)$/i.test(t.merchant);
+  const who = generic ? '' : t.merchant;
+  if (t.kind === 'income') return `Received ${amt}${who ? ' from ' + who : ''} · ${ds}`;
+  return `Paid ${amt}${who ? ' to ' + who : ''} · ${ds}`;
+}
+
+/** Fix kind/merchant of items saved by older versions by re-reading their saved original text. */
+export function reparseSaved<T extends { kind: any; merchant: string; category: string; orig?: string; source?: string }>(t: T): { item: T; changed: boolean } {
+  if (t.source === 'manual') return { item: t, changed: false };
+  if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) {
+    return (t.category === 'Other' || t.category === 'Transport') && t.kind === 'expense' && guessCategory(t.merchant, 'expense') === 'Fuel' ? { item: { ...t, category: 'Fuel' }, changed: true } : { item: t, changed: false };
+  }
+  const p = parseBankSMS(t.orig);
+  if (!p) return { item: t, changed: false };
+  const old = t.merchant;
+  const noisy = /^bank (debit|credit)$/i.test(old) || /@|\d{6,}|\bvpa\b/i.test(old) || old.length > 38;
+  const kindChanged = p.kind !== t.kind;
+  const merchChanged = noisy && p.merchant !== old && !/^bank (debit|credit)$/i.test(p.merchant);
+  const fuel = (t.category === 'Other' || t.category === 'Transport') && guessCategory(old, p.kind) === 'Fuel';
+  if (fuel && !kindChanged && !merchChanged) return { item: { ...t, category: 'Fuel' }, changed: true };
+  if (!kindChanged && !merchChanged) return { item: t, changed: false };
+  const item = { ...t, kind: p.kind, merchant: merchChanged ? p.merchant : old };
+  if (kindChanged || merchChanged) item.category = guessCategory(item.merchant, p.kind);
+  return { item, changed: true };
+}
+
 export function guessCategory(merchant: string, kind: 'expense' | 'income'): string {
   if (kind === 'income') {
     if (/salary|payroll|employer/i.test(merchant)) return 'Salary';
@@ -85,10 +214,11 @@ export function guessCategory(merchant: string, kind: 'expense' | 'income'): str
   const m = ' ' + merchant.toLowerCase().replace(/[^a-z0-9&+ ]/g, ' ').replace(/\s+/g, ' ') + ' ';
   // On-device keyword map (free, offline). First match wins; order matters.
   const MAP: [string, RegExp][] = [
-    ['Health', /pharm|medic|chemist|apollo|1mg|netmeds|practo|hospital|clinic|doctor|\bdr\b|dental|diagnos|pathlab|\blab\b|healthcare|wellness|optical|lenskart|physio|gym|fitness|cult fit|cultfit/],
-    ['Groceries', /bigbasket|big basket|blinkit|grofers|zepto|instamart|jiomart|dmart|d mart|grocer|kirana|supermarket|super market|reliance fresh|reliance smart|more retail|spencer|nature basket|milk|dairy|amul|mother dairy|vegetable|sabzi|fruit|general store|provision|mart /],
-    ['Food & Dining', /swiggy|zomato|eatsure|dominos|domino|pizza|burger|kfc|mcdonald|subway|starbucks|chaayos|chai|tea |cafe|coffee|bakery|biryani|restaurant|restro|dhaba|kitchen|sweets|haldiram|bikaner|tiffin|mess |canteen|juice|ice cream|icecream|baskin|barbeque|food|dining|eatery|bhojan|thali|paratha|dosa|momo|wow |faasos|behrouz|box8|magicpin/],
-    ['Transport', /uber|\bola\b|ola cab|rapido|namma yatri|meru|blu smart|cab |taxi|metro|dmrc|irctc|railway|redbus|abhibus|ksrtc|msrtc|bmtc|best bus|bus |fastag|toll|parking|petrol|diesel|fuel|bharat petroleum|bpcl|hpcl|hindustan petroleum|indian oil|iocl|shell |nayara|auto |indigo|air india|vistara|spicejet|akasa|airlines|airways/],
+    ['Fuel', /petrol|petroleum|\bfuel|diesel|\bcng\b|\blpg\b|filling station|service station|\bpump\b|bharat petroleum|bpcl|hpcl|hindustan petroleum|\bhp\b(?! gas)|indian oil|iocl|indianoil|\bshell\b|nayara|essar|reliance bp|jio-bp|jio bp|energy station|fuels?\b/],
+    ['Health', /pharm|medic|medical|chemist|apollo|1mg|netmeds|practo|hospital|clinic|doctor|\bdr\b|dental|diagnos|pathlab|\blab\b|healthcare|wellness|optical|lenskart|physio|gym|fitness|cult fit|cultfit/],
+    ['Groceries', /bigbasket|big basket|blinkit|grofers|zepto|instamart|jiomart|dmart|d mart|grocer|kirana|supermarket|super market|reliance fresh|reliance smart|more retail|spencer|nature basket|milk|dairy|amul|mother dairy|vegetable|sabzi|fruit|general store|provision|bazaar|bazar|mart /],
+    ['Food & Dining', /swiggy|zomato|eatsure|dominos|domino|pizza|burger|kfc|mcdonald|subway|starbucks|chaayos|chai|tea |cafe|coffee|bakery|biryani|restaurant|restro|dhaba|hotel food|bhojanalay|vada pav|pav bhaji|lassi|snacks|kitchen|sweets|haldiram|bikaner|tiffin|mess |canteen|juice|ice cream|icecream|baskin|barbeque|food|dining|eatery|bhojan|thali|paratha|dosa|momo|wow |faasos|behrouz|box8|magicpin/],
+    ['Transport', /uber|\bola\b|ola cab|rapido|namma yatri|meru|blu smart|cab |taxi|metro|dmrc|irctc|railway|redbus|abhibus|ksrtc|msrtc|bmtc|best bus|bus |fastag|toll|parking|auto |indigo|air india|vistara|spicejet|akasa|airlines|airways/],
     ['Travel', /makemytrip|goibibo|cleartrip|ixigo|yatra|easemytrip|airbnb|oyo|treebo|fabhotel|hotel|resort|homestay|hostel|trip|tour|travels/],
     ['Entertainment', /netflix|prime video|hotstar|disney|spotify|gaana|jiosaavn|youtube|zee5|sonyliv|sony liv|bookmyshow|pvr|inox|cinema|movie|steam|playstation|xbox|google play|app store|apple.com|games?\b|dream11|mpl|gaming/],
     ['Bills & Utilities', /electric|bescom|msedcl|mseb|tata power|adani electricity|torrent power|bijli|gas|mahanagar|indane|hp gas|bharatgas|water|broadband|wifi|act fibernet|jio|airtel|\bvi\b|vodafone|idea|bsnl|recharge|postpaid|prepaid|dth|dish tv|tata play|tatasky|sun direct|rent|maintenance|society|insurance|lic |premium|emi|loan|credit card bill|cred |municipal|property tax|challan/],
@@ -122,7 +252,7 @@ export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', e
     source,
     raw: p.raw,
     time: extra?.time ?? p.time,
-    orig: extra?.orig ?? p.orig,
+    orig: extra?.orig ?? p.orig ?? (source === 'import' ? undefined : p.raw),
     origFrom: extra?.origFrom ?? p.origFrom,
     duplicate,
   };

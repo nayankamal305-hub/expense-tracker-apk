@@ -6,7 +6,6 @@ import {
   postDueRecurring,
   todayStr,
   uid,
-  mainLine,
   cmpReviewNewest,
   dayLabel,
   fmtINR,
@@ -17,7 +16,7 @@ import {
   timeOf,
   toDateStr as todayStrOf,
 } from './store';
-import { guessCategory } from './parse';
+import { guessCategory, shortDesc } from './parse';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
@@ -465,10 +464,10 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
                     <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
-                  <div className="sub" style={{ wordBreak: 'break-word' }}>{mainLine(r.raw)}</div>
+                  <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                     <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>
-                      {['Food & Dining', 'Groceries', 'Transport', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
+                      {['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>

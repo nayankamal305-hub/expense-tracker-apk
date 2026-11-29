@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
-import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf, mainLine } from './store';
+import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf } from './store';
+import { shortDesc } from './parse';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
@@ -78,7 +79,7 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat 
         )}
         <div className="card">
           <div className="card-title">{t.orig ? `Original ${t.source === 'email' ? 'email' : 'message'}` : 'Original text'}</div>
-          {t.orig ? <div><div className="orig">{full ? cleanText(t.orig) : mainLine(t.orig)}</div>{cleanText(t.orig).replace(/\s+/g, ' ').length > mainLine(t.orig).length && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show full text'}</button>}</div> : <div className="sub">No original text saved for this entry (added by hand, or imported before v1.4).</div>}
+          {t.orig ? <div><div className="orig" style={{ whiteSpace: 'pre-line' }}>{shortDesc(t)}</div><button className="btn-small" style={{ marginTop: 6 }} onClick={() => setFull(!full)}>{full ? 'Hide original message' : 'Show original message'}</button>{full && <div className="sub" style={{ marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{cleanText(t.orig)}</div>}</div> : <div className="sub">No original text saved for this entry (added by hand, or imported before v1.4).</div>}
         </div>
         <button className="btn-primary" onClick={() => { close(); edit(t); }}>Edit</button>
         <button className="btn-ghost" onClick={close}>Close</button>

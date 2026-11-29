@@ -69,7 +69,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     const p = parseBankSMS(text);
     if (!p) continue;
     // notifications/emails carry no date of their own: use the time we saw them
-    if (isEmail || !/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
+    if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
       const d = new Date(m.ts || Date.now());
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }

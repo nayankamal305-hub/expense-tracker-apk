@@ -133,6 +133,7 @@ export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [
   { name: 'Food & Dining', color: '#ff9f43' },
   { name: 'Groceries', color: '#2ed573' },
   { name: 'Transport', color: '#1e90ff' },
+  { name: 'Fuel', color: '#e67e22' },
   { name: 'Shopping', color: '#eccc68' },
   { name: 'Entertainment', color: '#ff6b81' },
   { name: 'Bills & Utilities', color: '#a55eea' },

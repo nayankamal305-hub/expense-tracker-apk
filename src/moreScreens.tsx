@@ -281,7 +281,7 @@ export function RulesScreen({ ctx }: { ctx: MoreCtx }) {
   const { db } = ctx;
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState('Food & Dining');
-  const cats = ['Food & Dining', 'Groceries', 'Transport', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', ...db.customCategories.map((c) => c.name)];
+  const cats = ['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', ...db.customCategories.map((c) => c.name)];
   return (
     <ScreenShell title="Auto-categorise rules" back={ctx.back}>
       <div className="card">
@@ -316,7 +316,7 @@ export function RecurringScreen({ ctx }: { ctx: MoreCtx }) {
   const [freq, setFreq] = useState<'monthly' | 'weekly' | 'yearly'>('monthly');
   const [day, setDay] = useState('1');
   const [showForm, setShowForm] = useState(false);
-  const cats = ['Food & Dining', 'Groceries', 'Transport', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Other Income', ...db.customCategories.map((c) => c.name)];
+  const cats = ['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Other Income', ...db.customCategories.map((c) => c.name)];
 
   return (
     <ScreenShell title="Recurring & subscriptions" back={ctx.back}>
