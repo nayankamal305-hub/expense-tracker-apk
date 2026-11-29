@@ -57,7 +57,8 @@ export async function getToken(email: string): Promise<string | null> {
   return s ? await refreshSilently(email) : null;
 }
 
-export interface MailStatusRow { email: string; read: number; found: number; completed: number; error?: string }
+export interface MailLogRow { s: string; f: string; v: string }
+export interface MailStatusRow { email: string; read: number; found: number; completed: number; error?: string; as?: string; log?: MailLogRow[] }
 export interface MailStatus { at: number; rows: MailStatusRow[]; note?: string }
 const PREF_STATUS = 'gmail_status_v1';
 export async function getMailStatus(): Promise<MailStatus | null> { return readJSON<MailStatus | null>(PREF_STATUS, null); }
@@ -71,7 +72,7 @@ export async function noteMailStatus(row: MailStatusRow, note?: string): Promise
 /** Gmail search that finds bank / card alerts from ANY sender (the sender list alone missed e.g. Slice, whose subject has no "debited"). */
 export function gmailQuery(senders: string[], sinceSec: number): string {
   const from = senders.map((s) => `from:${s} OR `).join('');
-  return `(${from}subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR "credit card" OR "card alert") OR debited OR credited OR spent OR RRN OR UTR) -category:promotions -category:forums after:${sinceSec}`;
+  return `(${from}subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR "credit card" OR "card alert") OR debited OR credited OR spent OR RRN OR UTR OR "Rs." OR INR OR ₹) after:${sinceSec}`;
 }
 /** Marketing mail talks about Rs/UPI too: a real alert states a money movement. */
 /** Emails: use the day the mail arrived (same day the notification and SMS carry) unless the text names a clearly different day (statements). */
@@ -173,7 +174,10 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
   const items: ReviewItem[] = [];
   const upgrades: GmailUpgrade[] = [];
   let read = 0;
+  const log: MailLogRow[] = [];
+  let as = '';
   try {
+    try { as = (await api(token, 'https://gmail.googleapis.com/gmail/v1/users/me/profile')).emailAddress || ''; } catch (e: any) { if (String(e?.message) === 'TOKEN_EXPIRED') throw e; as = 'no Gmail access: ' + String(e?.message || e).slice(0, 90); }
     const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 100}`);
     const ids: string[] = (list.messages || []).map((m: any) => m.id);
     const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
@@ -183,19 +187,22 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         read++;
         const text = (await bodyOf(msg.payload, token, id)) || cleanText(msg.snippet || '');
         const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
-        if (!looksLikeAlert(`${subj}. ${text}`)) continue;
+        const frm = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '').slice(0, 40);
+        const note = (v: string) => { if (log.length < 15) log.push({ s: subj.slice(0, 50), f: frm, v }); };
+        if (!looksLikeAlert(`${subj}. ${text}`)) { note('skipped: no money-movement words'); continue; }
         const p = parseBankSMS(`${subj}. ${text}`);
-        if (!p) continue;
+        if (!p) { note('skipped: could not read an amount'); continue; }
         const ts = Number(msg.internalDate) || Date.now();
         p.date = receivedDate(p.date, ts, `${subj}. ${text}`);
         const cand = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
         const dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
         if (dupOf) {
           // already captured (SMS / notification / earlier read): complete it with the real email when that is fuller
-          if (dupOf.id && !upgrades.some((u) => u.id === dupOf.id) && richness(cand as any) > richness(dupOf) + 20 && dupOf.source !== 'manual') upgrades.push({ id: dupOf.id, orig: cand.orig || '', origFrom: cand.origFrom || '', merchant: p.merchant, category: p.category });
+          if (dupOf.id && !upgrades.some((u) => u.id === dupOf.id) && richness(cand as any) > richness(dupOf) + 20 && dupOf.source !== 'manual') { note('completed an existing item with full details'); upgrades.push({ id: dupOf.id, orig: cand.orig || '', origFrom: cand.origFrom || '', merchant: p.merchant, category: p.category }); } else note('skipped: same payment already in the app (' + (dupOf.source || 'saved') + ')');
           continue;
         }
         const it = cand;
+        note('NEW: ' + p.merchant + ' ' + p.amount);
         items.push(it);
         known.push(it);
       } catch (e: any) {
@@ -204,9 +211,9 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
     }
     last[email] = Date.now();
     await writeJSON(PREF_LAST, last);
-    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length });
+    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, as, log });
   } catch (e: any) {
-    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, error: String(e?.message || e).slice(0, 160) });
+    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, as, log, error: String(e?.message || e).slice(0, 160) });
     return { email, read, found: items.length, items, upgrades, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
   }
   return { email, read, found: items.length, items, upgrades };

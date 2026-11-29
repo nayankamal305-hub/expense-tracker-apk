@@ -436,7 +436,8 @@ export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) =>
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [tick, setTick] = useState(0);
-  useEffect(() => { getMailStatus().then(setSt); }, [tick]);
+  const [loginNow, setLoginNow] = useState('');
+  useEffect(() => { getMailStatus().then(setSt); getLoginEmail().then((e) => setLoginNow(e || '')); }, [tick]);
   const pending = [...db.txns, ...db.review].filter((t) => (t.origFrom || '').startsWith('Gmail notification')).length;
   async function syncNow() {
     setBusy(true); setMsg('');
@@ -460,12 +461,21 @@ export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) =>
     <div className="card">
       <div className="card-title">Email sync status</div>
       <div className="sub">{st ? `Last email check: ${new Date(st.at).toLocaleString()}${st.note ? ' (' + st.note + ')' : ''}` : 'No email check has run yet.'}</div>
-      {st?.rows.map((r) => (
-        <div key={r.email} className="sub" style={{ marginTop: 4 }}>{r.email}: read {r.read} emails, {r.found} new, {r.completed} completed with full details{r.error ? ` · Error: ${r.error}` : ''}</div>
-      ))}
+      {[...new Set([...(loginNow ? [loginNow] : []), ...db.gmailAccounts, ...(st?.rows.map((r) => r.email) || [])])].filter((e) => e.includes('@')).map((e) => {
+        const r = st?.rows.find((x) => x.email === e);
+        return (
+          <div key={e} style={{ marginTop: 8, borderTop: '1px solid var(--border, #ddd)', paddingTop: 6 }}>
+            <div className="sub"><b>{e}</b>{e === loginNow ? ' (signed in)' : ''}</div>
+            {r ? <div className="sub">Gmail says this inbox is: {r.as || 'not checked yet'} · read {r.read}, {r.found} new, {r.completed} completed{r.error ? ` · Error: ${r.error}` : ''}</div> : <div className="sub">Not read yet. Tap Sync now.</div>}
+            {(r?.log || []).map((l, i) => <div key={i} className="sub" style={{ fontSize: 11 }}>• {l.f} | {l.s} → {l.v}</div>)}
+          </div>
+        );
+      })}
+      <div className="sub" style={{ marginTop: 8 }}>The app reads only the Gmail account(s) listed here. Slice mail must arrive in one of them. Use "Add Gmail account" and choose the Gmail where bank mail arrives (ending 1657).</div>
       <div className="sub" style={{ marginTop: 4 }}>{pending > 0 ? `${pending} item(s) came only from a Gmail notification preview and are waiting for their full email.` : 'No items are waiting for full email details.'}</div>
       {msg && <div className="sub" style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{msg}</div>}
       <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={syncNow}>{busy ? 'Checking…' : 'Sync now (last 7 days)'}</button>
+      <button className="btn-small" style={{ marginTop: 8, marginLeft: 6 }} disabled={busy || db.gmailAccounts.length >= 3} onClick={async () => { setBusy(true); try { const r = await googleSignIn(true); if (r.email !== loginNow && !db.gmailAccounts.includes(r.email)) update((d) => ({ ...d, gmailAccounts: [...d.gmailAccounts, r.email] })); setMsg(`Added ${r.email}. Tap Sync now.`); } catch (e: any) { setMsg(`Problem: ${String(e?.message || e).slice(0, 140)}`); } setBusy(false); setTick((x) => x + 1); }}>+ Add Gmail account</button>
     </div>
   );
 }

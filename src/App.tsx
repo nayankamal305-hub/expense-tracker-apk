@@ -143,7 +143,9 @@ export default function App() {
     };
     const first = setTimeout(run, 4000);
     const t = setInterval(run, 300000);
-    return () => { clearTimeout(first); clearInterval(t); };
+    const now = () => { setTimeout(run, 15000); setTimeout(run, 90000); };
+    window.addEventListener('et-gmail-now', now);
+    return () => { clearTimeout(first); clearInterval(t); window.removeEventListener('et-gmail-now', now); };
   }, []);
 
   // Automatic sync: on open, when the app comes back to the front, and every 20 s while open.
@@ -155,6 +157,7 @@ export default function App() {
       try {
         const r = await autoSync(dbRef.current);
         if ((r.upgrades || []).length) setDb((d) => applyUpgrades(d, r.upgrades || []));
+        if (r.items.some((i) => (i.origFrom || '').startsWith('Gmail notification'))) window.dispatchEvent(new Event('et-gmail-now'));
         if (r.items.length > 0) {
           setDb((d) => ({
             ...d,
