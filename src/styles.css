@@ -152,10 +152,10 @@ html, body { overscroll-behavior: none; }
 
 /* ---------- v1.5.1 themes: soft dark (default) and light ---------- */
 :root, html[data-theme="dark"] {
-  --bg: #1b1f24; --surface: #242a31; --surface2: #2b323a; --hero1: #26343a; --hero2: #232c33;
+  --bg: #1f2327; --surface: #242a31; --surface2: #2b323a; --hero1: #2b3a33; --hero2: #252d2a;
   --line: #333b44; --text: #e6e9ec; --text2: #c3c9cf; --muted: #929ba5;
-  --accent: #6fbfae; --accent-rgb: 111,191,174; --onaccent: #14211e; --pos: #7fcf9c; --neg: #e8828f; --ring: #323a42; --cell: #20262c;
-  --banner-bg: #3a3524; --banner-line: #7a6a35; --banner-text: #ecdca0; --notice-bg: #243a36; --notice-line: #3f6b62; --notice-text: #bfe3da;
+  --accent: #9adfb0; --accent-rgb: 154,223,176; --onaccent: #17261d; --pos: #a6e6ba; --neg: #e8828f; --ring: #323a42; --cell: #20262c;
+  --banner-bg: #3a3524; --banner-line: #7a6a35; --banner-text: #ecdca0; --notice-bg: #26352d; --notice-line: #44695a; --notice-text: #c9ecd5;
   --nav: #1f242a; --backdrop: rgba(8,10,12,.55); --toast: #33404a; --orig: #1e2328; --scheme: dark;
 }
 html[data-theme="light"] {
