@@ -34,7 +34,7 @@ export async function tokenState(email: string): Promise<'ok' | 'expired' | 'non
   return s.exp > Date.now() + 60000 ? 'ok' : 'expired';
 }
 
-async function getToken(email: string): Promise<string | null> {
+export async function getToken(email: string): Promise<string | null> {
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   const s = a[email.toLowerCase()];
   return s && s.exp > Date.now() + 30000 ? s.token : null;

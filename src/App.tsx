@@ -17,6 +17,8 @@ import {
 import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
+import { SharedScreen } from './shared';
+import { pushTxn, dropTxn } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
@@ -163,12 +165,13 @@ export default function App() {
       const gone = db.txns.find((t) => t.id === id);
       if (!gone) return;
       update((d) => ({ ...d, txns: d.txns.filter((t) => t.id !== id) }));
+      if (gone.grp) dropTxn(db, gone);
       setUndo(gone);
       setTimeout(() => setUndo((u) => (u && u.id === id ? null : u)), 6000);
     },
   };
 
-  const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google') };
+  const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google'), goShared: () => setScreen('shared') };
 
   return (
     <div className="app">
@@ -188,6 +191,7 @@ export default function App() {
       {screen === 'google' && <GoogleScreen ctx={moreCtx} />}
       {screen === 'trackers' && <TrackerScreen ctx={moreCtx} />}
       {screen === 'friends' && <FriendsScreen ctx={moreCtx} />}
+      {screen === 'shared' && <SharedScreen ctx={moreCtx} />}
 
       <nav className="bottom-nav">
         <button className={tab === 'home' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('home'); setScreen(null); }}>🏠<span>Home</span></button>
@@ -217,7 +221,14 @@ export default function App() {
         </div>
       )}
 
-      {detail && <TxnDetail t={detail} db={db} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
+      {detail && <TxnDetail t={detail} db={db} applyGroup={(t, g) => {
+        const mem = g.members.slice(0, 9); const each = Math.round((t.amount / (mem.length + 1)) * 100) / 100; const pub = !!g.cloud;
+        const nt: Txn = { ...t, splits: mem.map((m) => ({ name: m.name, phone: m.phone, share: each, settled: false, pub })), grp: g.cloud?.gid };
+        update((d) => ({ ...d, txns: d.txns.map((x) => (x.id === t.id ? nt : x)) }));
+        if (g.cloud) pushTxn(db, nt);
+        setDetail(null);
+        if (pub) setTimeout(() => setWaNames(mem.map((m) => m.name)), 250);
+      }} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
 
       {showReview && <ReviewQueue db={db} update={update} close={() => setShowReview(false)} />}
     </div>
@@ -236,6 +247,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
   const [location, setLocation] = useState(editing?.location || '');
   const [locBusy, setLocBusy] = useState(false);
   const [splits, setSplits] = useState<SplitShare[]>(editing?.splits || []);
+  const [grp, setGrp] = useState<string | undefined>(editing?.grp);
   const [receipt, setReceipt] = useState<string | undefined>(editing?.receipt);
   useBack(true, close);
   const [repeat, setRepeat] = useState<'none' | 'monthly' | 'weekly' | 'yearly'>('none');
@@ -287,6 +299,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
       note: note.trim() || undefined,
       location: location.trim() || undefined,
       splits: splits.length > 0 ? splits : undefined,
+      grp: splits.length > 0 ? grp : undefined,
       receipt,
       time: editing?.time || prefill?.time || timeOf(Date.now()),
       orig: editing?.orig,
@@ -310,6 +323,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
       }
       return next;
     });
+    if (splits.length > 0 && grp) pushTxn(db, txn);
     close();
     const pubNames = splits.filter((s) => s.pub && !s.settled && s.share > 0).map((s) => s.name);
     if (pubNames.length) setTimeout(() => onPublic?.(pubNames), 250);
@@ -336,7 +350,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
         </div>
         <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
 
-        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[₹,\s]/g, '')) || 0} splits={splits} setSplits={setSplits} />
+        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[₹,\s]/g, '')) || 0} splits={splits} setSplits={setSplits} setGrp={setGrp} />
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn-small" onClick={attachReceipt}>🧾 {receipt ? 'Change receipt photo' : 'Add receipt photo'}</button>

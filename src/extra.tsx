@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Share } from '@capacitor/share';
-import { DB, SplitShare, Txn } from './types';
+import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { fmtINR, fmtTime, uid, categoryColor } from './store';
+import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
@@ -25,7 +26,7 @@ export function handleBack(): boolean {
 }
 
 /* ---------- Transaction detail with the original SMS / email ---------- */
-export function TxnDetail({ t, db, close, edit }: { t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
+export function TxnDetail({ t, db, close, edit, applyGroup }: { applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
   useBack(true, close);
   const from = t.origFrom || (t.source === 'sms' ? 'SMS' : t.source === 'email' ? 'Email' : t.source === 'import' ? 'Imported' : t.source === 'recurring' ? 'Recurring' : 'Added by you');
   return (
@@ -47,6 +48,14 @@ export function TxnDetail({ t, db, close, edit }: { t: Txn; db: DB; close: () =>
           <div className="card">
             <div className="card-title">Split with {t.splits.length} {t.splits.length === 1 ? 'person' : 'people'}</div>
             {t.splits.map((s, i) => <div key={i} className="kv"><span>{s.name}</span><b>{fmtINR(s.share)} {s.settled ? '✓' : 'pending'} {s.pub ? '📣' : '🔒'}</b></div>)}
+          </div>
+        )}
+        {!(t.splits && t.splits.length) && t.kind === 'expense' && db.groups.length > 0 && applyGroup && (
+          <div className="card">
+            <div className="card-title">Split equally in one tap</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => applyGroup(t, g)}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
+            </div>
           </div>
         )}
         <div className="card">
@@ -121,7 +130,7 @@ function ContactPicker({ chosen, max, onDone, close }: { chosen: string[]; max: 
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function SplitEditor({ db, update, amount, splits, setSplits }: { db: DB; update: (fn: (d: DB) => DB) => void; amount: number; splits: SplitShare[]; setSplits: (s: SplitShare[]) => void }) {
+export function SplitEditor({ db, update, amount, splits, setSplits, setGrp }: { setGrp?: (g: string | undefined) => void; db: DB; update: (fn: (d: DB) => DB) => void; amount: number; splits: SplitShare[]; setSplits: (s: SplitShare[]) => void }) {
   const [picker, setPicker] = useState(false);
   const [name, setName] = useState('');
   const [custom, setCustom] = useState(false);
@@ -148,7 +157,7 @@ export function SplitEditor({ db, update, amount, splits, setSplits }: { db: DB;
       <div className="card-title">👥 Split with friends · {people} {people === 1 ? 'person' : 'people'} (max 10)</div>
       {db.groups.length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>
-          {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => { setSplits(equalize(g.members.slice(0, MAX_OTHERS).map((m) => ({ name: m.name, phone: m.phone, share: 0, settled: false })))); setCustom(false); }}>👥 {g.name} ({g.members.length + 1})</button>)}
+          {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => { setSplits(equalize(g.members.slice(0, MAX_OTHERS).map((m) => ({ name: m.name, phone: m.phone, share: 0, settled: false, pub: !!g.cloud })))); setGrp?.(g.cloud?.gid); setCustom(false); }}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
         </div>
       )}
       {splits.length > 0 && (
@@ -217,8 +226,8 @@ export function dueMessage(name: string, total: number, items: string[]) {
   const more = items.length - shown.length;
   return `Hi ${name.split(' ')[0]}, your running due to me is ${fmtINR(total)}.\n${more > 0 ? `(+${more} earlier)\n` : ''}${shown.join('\n')}\nTotal due: ${fmtINR(total)}`;
 }
-export async function sendWhatsApp(name: string, total: number, items: string[], phone?: string): Promise<string> {
-  const text = dueMessage(name, total, items);
+export async function sendWhatsApp(name: string, total: number, items: string[], phone?: string, footer = ''): Promise<string> {
+  const text = dueMessage(name, total, items) + footer;
   const n = waNumber(phone);
   if (!n) { try { await Share.share({ text, dialogTitle: `Send to ${name}` }); } catch { /* cancelled */ } return `${name} has no phone number saved, so I opened the share sheet. Pick WhatsApp and the contact.`; }
   window.open(`https://wa.me/${n}?text=${encodeURIComponent(text)}`, '_blank');
@@ -239,7 +248,7 @@ export function WaSheet({ db, names, close }: { db: DB; names: string[]; close: 
             <div key={n} className="card" style={{ margin: '8px 0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{n}</b><b>{fmtINR(d.total)}</b></div>
               <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{d.items.slice(-5).join('\n')}</div>
-              <button className="btn-primary" onClick={async () => setMsg(await sendWhatsApp(n, d.total, d.items, d.phone))}>Send on WhatsApp</button>
+              <button className="btn-primary" onClick={async () => { const g = db.groups.find((x) => x.cloud && x.members.some((m) => m.name === n)); setMsg(await sendWhatsApp(n, d.total, d.items, d.phone, g ? `\n\nSee every expense in the app: More > Shared groups > Join a group. Group "${g.name}", code ${g.cloud!.code}, with your own number.` : '')); }}>Send on WhatsApp</button>
             </div>
           );
         })}
@@ -251,7 +260,7 @@ export function WaSheet({ db, names, close }: { db: DB; names: string[]; close: 
 }
 
 /* ---------- Friends: who owes what, settle up ---------- */
-export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void } }) {
+export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void; goShared?: () => void } }) {
   const { db } = ctx;
   const [msg, setMsg] = useState('');
   const owed = useMemo(() => {
@@ -266,6 +275,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
   }, [db.txns]);
   const grand = owed.reduce((a, o) => a + o.total, 0);
   function settle(name: string) {
+    for (const t of db.txns) if (t.grp) for (const s of t.splits || []) if (s.name === name && !s.settled && s.share > 0 && s.pub) pushPayment(t.grp, phone10(s.phone), 'owner', s.share, `settled ${t.merchant}`);
     ctx.update((d) => ({ ...d, txns: d.txns.map((t) => (t.splits?.some((s) => s.name === name && !s.settled) ? { ...t, splits: t.splits.map((s) => (s.name === name ? { ...s, settled: true } : s)) } : t)) }));
   }
   async function remind(o: { name: string; total: number; items: string[] }) {
@@ -293,6 +303,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
           </div>
         </div>
       ))}
+      <button className="btn-primary" onClick={() => ctx.goShared?.()}>👥 Shared groups (friends see everything)</button>
       {db.groups.length > 0 && (
         <div className="card">
           <div className="card-title">Saved groups</div>

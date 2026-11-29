@@ -1,0 +1,141 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { DB } from './types';
+import { fmtINR } from './store';
+import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, Joined, GroupData } from './cloud';
+
+type Ctx = { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void };
+
+function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: string; onBack: () => void }) {
+  const [d, setD] = useState<GroupData | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [add, setAdd] = useState(false);
+  const [m, setM] = useState(''); const [a, setA] = useState(''); const [n, setN] = useState('');
+  const gidRef = useRef(gid);
+  async function refresh() {
+    try { setD(await loadGroup(gidRef.current)); setErr(''); } catch (e: any) { setErr(`Could not refresh: ${String(e?.message || e).slice(0, 120)}`); }
+  }
+  useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60 * 1000); return () => clearInterval(t); /* eslint-disable-next-line */ }, []);
+  const bal = useMemo(() => (d ? balances(d) : null), [d]);
+  if (!d || !bal) return (<div className="screen"><button className="back-btn" onClick={onBack}>‹ Back</button><div className="empty">{err || 'Loading group…'}</div></div>);
+  const nm = (id: string) => (id === me ? 'You' : d.people.find((p) => p.id === id)?.name || id);
+  const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); await refresh(); } catch (e: any) { setErr(String(e?.message || e).slice(0, 120)); } setBusy(false); };
+  const mine = bal.net[me] || 0;
+  return (
+    <div className="screen">
+      <button className="back-btn" onClick={onBack}>‹ Back</button>
+      <div className="greet">{d.name}</div>
+      <div className="card">
+        <div className="stat-label">{mine > 0.009 ? 'You are owed' : mine < -0.009 ? 'You owe' : 'You are all settled'}</div>
+        <div className="stat-val" style={{ color: mine < -0.009 ? 'var(--neg)' : 'var(--accent)' }}>{fmtINR(Math.abs(mine))}</div>
+        <div className="sub">{code ? `Group code ${code} · ` : ''}Updated {new Date(d.fetched).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · refreshes every 5 min</div>
+        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <button className="btn-small" disabled={busy} onClick={() => run(async () => {})}>↻ Refresh</button>
+          <button className="btn-small" onClick={() => setAdd(!add)}>＋ Add expense</button>
+        </div>
+      </div>
+      {add && (
+        <div className="card">
+          <div className="card-title">Add an expense (split equally, you paid)</div>
+          <input className="input" placeholder="What for (e.g. Dinner)" value={m} onChange={(e) => setM(e.target.value)} />
+          <input className="input" placeholder="Amount ₹" inputMode="decimal" value={a} onChange={(e) => setA(e.target.value)} />
+          <input className="input" placeholder="Description (optional)" value={n} onChange={(e) => setN(e.target.value)} />
+          <button className="btn-primary" disabled={busy} onClick={() => { const v = parseFloat(a); if (!m.trim() || !(v > 0)) { setErr('Enter what for and an amount.'); return; } run(async () => { await addGroupExpense(gid, d, me, m.trim(), v, n.trim()); setAdd(false); setM(''); setA(''); setN(''); }); }}>Save</button>
+        </div>
+      )}
+      <div className="card">
+        <div className="card-title">Who owes whom</div>
+        {bal.pairs.length === 0 && <div className="sub">Nobody owes anything.</div>}
+        {bal.pairs.map((p, i) => (
+          <div key={i} className="kv"><span>{nm(p.from)} → {nm(p.to)}</span>
+            <span><b>{fmtINR(p.amount)}</b>{(p.from === me || p.to === me) && <button className="btn-small" style={{ marginLeft: 8 }} disabled={busy} onClick={() => run(() => pushPayment(gid, p.from, p.to, p.amount, 'settled'))}>{p.from === me ? 'I paid' : 'Got it'}</button>}</span></div>
+        ))}
+      </div>
+      <div className="card">
+        <div className="card-title">Per person</div>
+        {d.people.map((p) => (
+          <div key={p.id} className="kv"><span>{nm(p.id)}<span className="sub"> · paid {fmtINR(bal.paid[p.id] || 0)} · share {fmtINR(bal.share[p.id] || 0)}</span></span>
+            <b style={{ color: (bal.net[p.id] || 0) < -0.009 ? 'var(--neg)' : 'var(--pos)' }}>{(bal.net[p.id] || 0) >= 0 ? '+' : '−'}{fmtINR(Math.abs(bal.net[p.id] || 0))}</b></div>
+        ))}
+      </div>
+      <div className="card">
+        <div className="card-title">History</div>
+        {d.splits.length === 0 && d.pays.length === 0 && <div className="sub">No expenses yet.</div>}
+        {d.splits.map((s) => (
+          <div key={s.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{s.merchant}</b><b>{fmtINR(s.amount)}</b></div>
+            <div className="sub">{s.date} · paid by {nm(s.payer)}</div>
+            {s.note && <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{s.note}</div>}
+            <div className="sub">{Object.entries(s.shares || {}).map(([id, v]) => `${nm(id)} ${fmtINR(v)}`).join(' · ')}</div>
+          </div>
+        ))}
+        {d.pays.map((p) => (
+          <div key={p.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>✓ {nm(p.from)} paid {nm(p.to)}</b><b>{fmtINR(p.amount)}</b></div>
+            <div className="sub">{p.date}</div>
+          </div>
+        ))}
+      </div>
+      {err && <div className="notice">{err}</div>}
+    </div>
+  );
+}
+
+export function SharedScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const [joined, setJoined] = useState<Joined[]>([]);
+  const [open, setOpen] = useState<{ gid: string; me: string; code?: string } | null>(null);
+  const [join, setJoin] = useState(false);
+  const [ph, setPh] = useState(''); const [code, setCode] = useState('');
+  const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { joinedGroups().then(setJoined); }, []);
+  if (open) return <GroupView gid={open.gid} me={open.me} code={open.code} onBack={() => setOpen(null)} />;
+  const owned = db.groups.filter((g) => g.cloud);
+  const unshared = db.groups.filter((g) => !g.cloud);
+  return (
+    <div className="screen">
+      <button className="back-btn" onClick={ctx.back}>‹ Back</button>
+      <div className="greet">Shared groups</div>
+      <div className="card"><div className="sub">Everyone in a shared group sees the same expenses, who owes whom, and the history. Friends join once with the group's 2-digit code and their own phone number.</div></div>
+      {owned.map((g) => (
+        <button key={g.id} className="menu-item" onClick={() => setOpen({ gid: g.cloud!.gid, me: 'owner', code: g.cloud!.code })}>
+          <div><b>👥 {g.name}</b><div className="sub">Your group · code {g.cloud!.code} · {g.members.length + 1} people</div></div></button>
+      ))}
+      {joined.map((j) => (
+        <button key={j.gid} className="menu-item" onClick={() => setOpen({ gid: j.gid, me: j.phone })}>
+          <div><b>👥 {j.name}</b><div className="sub">Joined with code {j.code}</div></div></button>
+      ))}
+      {unshared.length > 0 && (
+        <div className="card">
+          <div className="card-title">Put a saved group online</div>
+          {unshared.map((g) => (
+            <div key={g.id} className="kv"><span>{g.name} · {g.members.filter((m) => phone10(m.phone).length === 10).length}/{g.members.length} have a phone number</span>
+              <button className="btn-small" disabled={busy} onClick={async () => {
+                setBusy(true); setMsg('');
+                try { const c = await shareGroup(g); ctx.update((d) => ({ ...d, groups: d.groups.map((x) => (x.id === g.id ? { ...x, cloud: c } : x)) })); setMsg(`${g.name} is online. Code ${c.code}.`); }
+                catch (e: any) { setMsg(`Could not share: ${String(e?.message || e).slice(0, 140)}`); }
+                setBusy(false);
+              }}>Share online</button></div>
+          ))}
+        </div>
+      )}
+      <button className="btn-primary" onClick={() => setJoin(!join)}>🔑 Join a group</button>
+      {join && (
+        <div className="card">
+          <div className="sub">Use the number the group owner has saved for you.</div>
+          <input className="input" placeholder="Your mobile number" inputMode="numeric" value={ph} onChange={(e) => setPh(e.target.value)} />
+          <input className="input" placeholder="2-digit code" inputMode="numeric" maxLength={2} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+          <button className="btn-primary" disabled={busy} onClick={async () => {
+            setBusy(true); setMsg('');
+            try { const j = await joinGroup(ph, code); setJoined(await joinedGroups()); setJoin(false); setOpen({ gid: j.gid, me: j.phone }); }
+            catch (e: any) { setMsg(String(e?.message || e).slice(0, 160)); }
+            setBusy(false);
+          }}>{busy ? 'Joining…' : 'Join'}</button>
+        </div>
+      )}
+      {joined.length > 0 && <button className="btn-ghost" onClick={async () => { const j = joined[joined.length - 1]; await leaveJoined(j.gid); setJoined(await joinedGroups()); }}>Remove last joined group from this phone</button>}
+      {msg && <div className="notice">{msg}</div>}
+    </div>
+  );
+}
+export { cloudSession };

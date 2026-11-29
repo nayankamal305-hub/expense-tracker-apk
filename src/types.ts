@@ -22,6 +22,7 @@ export interface SplitGroup {
   id: string;
   name: string;
   members: { name: string; phone?: string }[]; // everyone except you (max 9)
+  cloud?: { gid: string; code: string }; // shared online: friends join with the 2-digit code
 }
 
 export interface Txn {
@@ -34,6 +35,7 @@ export interface Txn {
   note?: string;
   location?: string;
   splits?: SplitShare[];
+  grp?: string; // cloud group id this split belongs to
   receipt?: string; // data URL (small, downscaled)
   time?: string; // HH:MM (24h) exact time
   orig?: string; // original SMS / email text as received
