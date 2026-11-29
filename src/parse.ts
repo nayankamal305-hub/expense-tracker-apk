@@ -160,7 +160,7 @@ export function detailText(t: { kind: string; merchant: string; orig?: string })
     const e = ln.search(END);
     if (e === 0) break;
     if (e > 0) { ln = ln.slice(0, e).trim(); if (ln) out.push(ln); break; }
-    if (/^(https?:|www\.)/i.test(ln)) continue;
+    if (/^(https?:|www\.)/i.test(ln) || /^(?:hi|hello|dear)\b[^.]{0,30},?$/i.test(ln)) continue;
     out.push(ln);
   }
   let res = out.join('\n').replace(/\n{2,}/g, '\n').trim();

@@ -1,5 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 import { parseBankSMS, toReviewItem } from './parse';
+import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
 import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
 import { sameTxn } from './autosync';
@@ -79,31 +80,56 @@ function b64(s: string): string {
   try { return decodeURIComponent(escape(bin)); } catch { return bin; }
 }
 
-function bodyOf(payload: any): string {
-  let plain = '';
-  let html = '';
-  const walk = (p: any) => {
-    if (!p) return;
-    if (p.mimeType === 'text/plain' && p.body?.data && !plain) plain = b64(p.body.data);
-    else if (p.mimeType === 'text/html' && p.body?.data && !html) html = b64(p.body.data);
-    for (const c of p.parts || []) walk(c);
+/** Full text of a Gmail message: walks every nested part, decodes base64url, fetches big bodies stored as attachments, picks the richer of plain/HTML. */
+async function bodyOf(payload: any, token?: string, msgId?: string): Promise<string> {
+  const plains: string[] = [];
+  const htmls: string[] = [];
+  const grab = async (p: any): Promise<string> => {
+    if (p.body?.data) return b64(p.body.data);
+    if (p.body?.attachmentId && token && msgId) {
+      try {
+        const a = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${msgId}/attachments/${p.body.attachmentId}`);
+        if (a?.data) return b64(a.data);
+      } catch { /* fall through */ }
+    }
+    return '';
   };
-  walk(payload);
-  if (!plain && payload?.body?.data) plain = b64(payload.body.data);
-  return cleanText(plain || html);
+  const walk = async (p: any) => {
+    if (!p) return;
+    const mt = String(p.mimeType || '').toLowerCase();
+    if (mt === 'text/plain') { const t = await grab(p); if (t) plains.push(t); }
+    else if (mt === 'text/html') { const t = await grab(p); if (t) htmls.push(t); }
+    for (const c of p.parts || []) await walk(c);
+  };
+  await walk(payload);
+  if (!plains.length && !htmls.length && payload?.body?.data) {
+    const t = b64(payload.body.data);
+    (/<\w+[^>]*>/.test(t) ? htmls : plains).push(t);
+  }
+  const plain = cleanText(plains.join('\n'));
+  const html = cleanText(htmls.join('\n'));
+  const hasAmt = (x: string) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(x);
+  // HTML-only emails (like slice) often carry a one-line plain part without the details table: take the richer one
+  if (html && (!plain || (hasAmt(html) && html.length > plain.length * 1.3) || (!hasAmt(plain) && hasAmt(html)))) return html;
+  return plain || html;
 }
 
-export interface GmailResult { email: string; read: number; found: number; items: ReviewItem[]; error?: string }
+export interface GmailUpgrade { id: string; orig: string; origFrom: string; merchant: string; category: string }
+export interface GmailResult { email: string; read: number; found: number; items: ReviewItem[]; upgrades: GmailUpgrade[]; error?: string }
 
 /** Read bank transaction emails of ONE signed-in account straight from the Gmail API. */
 export async function syncGmailAccount(db: DB, email: string, days?: number): Promise<GmailResult> {
   const token = await getToken(email);
-  if (!token) return { email, read: 0, found: 0, items: [], error: 'SIGN_IN_NEEDED' };
+  if (!token) return { email, read: 0, found: 0, items: [], upgrades: [], error: 'SIGN_IN_NEEDED' };
   const last = await readJSON<Record<string, number>>(PREF_LAST, {});
-  const sinceMs = days ? Date.now() - days * 86400000 : last[email] ? last[email] - 3600000 : Date.now() - 30 * 86400000;
+  const hasNotif = [...db.txns, ...db.review].some((t) => (t.origFrom || '').startsWith('Gmail notification'));
+  let sinceMs = days ? Date.now() - days * 86400000 : last[email] ? last[email] - 3600000 : Date.now() - 30 * 86400000;
+  if (!days && hasNotif) sinceMs = Math.min(sinceMs, Date.now() - 7 * 86400000); // re-read recent mail to complete notification-only items
+
   const senders = db.emailSenders.map((s) => `from:${s}`).join(' OR ');
   const q = `(${senders} OR subject:(debited OR credited OR transaction OR UPI)) after:${Math.floor(sinceMs / 1000)}`;
   const items: ReviewItem[] = [];
+  const upgrades: GmailUpgrade[] = [];
   let read = 0;
   try {
     const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 60}`);
@@ -113,14 +139,20 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
       try {
         const msg = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`);
         read++;
-        const text = bodyOf(msg.payload) || cleanText(msg.snippet || '');
+        const text = (await bodyOf(msg.payload, token, id)) || cleanText(msg.snippet || '');
         const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) continue;
         const ts = Number(msg.internalDate) || Date.now();
         if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(`${subj}. ${text}`)) p.date = toDateStr(new Date(ts));
-        if (known.some((k) => k.raw === p.raw || sameTxn(k, p))) continue;
-        const it = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
+        const cand = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
+        const dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
+        if (dupOf) {
+          // already captured (SMS / notification / earlier read): complete it with the real email when that is fuller
+          if (dupOf.id && !upgrades.some((u) => u.id === dupOf.id) && richness(cand as any) > richness(dupOf) + 20 && dupOf.source !== 'manual') upgrades.push({ id: dupOf.id, orig: cand.orig || '', origFrom: cand.origFrom || '', merchant: p.merchant, category: p.category });
+          continue;
+        }
+        const it = cand;
         items.push(it);
         known.push(it);
       } catch (e: any) {
@@ -130,9 +162,9 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
     last[email] = Date.now();
     await writeJSON(PREF_LAST, last);
   } catch (e: any) {
-    return { email, read, found: items.length, items, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
+    return { email, read, found: items.length, items, upgrades, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
   }
-  return { email, read, found: items.length, items };
+  return { email, read, found: items.length, items, upgrades };
 }
 
 const BACKUP_NAME = 'expense-tracker-backup.json';
@@ -199,4 +231,16 @@ export async function bgStatus(): Promise<{ backupAt: number; mailOkAt: number; 
     if (!isNative()) return null;
     return await SmsInbox.bgStatus();
   } catch { return null; }
+}
+
+/** Apply upgrades from syncGmailAccount: notification-only items get the real full email text, payee and category. */
+export function applyUpgrades(db: DB, ups: GmailUpgrade[]): DB {
+  if (!ups.length) return db;
+  const fix = <T extends { id: string; merchant: string; category: string; orig?: string; origFrom?: string }>(t: T): T => {
+    const u = ups.find((x) => x.id === t.id);
+    if (!u) return t;
+    const generic = /^bank (debit|credit)$/i.test(t.merchant) || !!t.merchant && t.merchant.length > 38;
+    return { ...t, orig: u.orig, origFrom: u.origFrom, merchant: generic || t.merchant !== u.merchant ? u.merchant : t.merchant, category: t.category === 'Other' || generic || t.category === 'Other Income' ? u.category : t.category };
+  };
+  return { ...db, txns: db.txns.map(fix), review: db.review.map(fix) };
 }

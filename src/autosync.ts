@@ -3,6 +3,8 @@ import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
+import { isDup, richness } from './dedupe';
+import type { GmailUpgrade } from './google';
 
 interface RawMsg { source: string; sender: string; title?: string; body: string; ts: number }
 
@@ -36,7 +38,7 @@ export function sameTxn(a: { amount: number; date: string; merchant: string }, b
     (a.merchant.toLowerCase() === b.merchant.toLowerCase() || a.merchant.startsWith('Bank ') || b.merchant.startsWith('Bank '));
 }
 
-export interface SyncResult { items: ReviewItem[]; scanned: number; error?: string; permission: string; notif: boolean }
+export interface SyncResult { upgrades?: GmailUpgrade[]; items: ReviewItem[]; scanned: number; error?: string; permission: string; notif: boolean }
 
 /** Reads new SMS (inbox + live queue) and bank notifications, returns new Review items. */
 export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
@@ -61,6 +63,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   }
   const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
   const items: ReviewItem[] = [];
+  const upgrades: GmailUpgrade[] = [];
   for (const m of msgs) {
     const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:');
     const text = isEmail ? cleanText(`${m.title || ''}. ${m.body}`) : m.body;
@@ -73,10 +76,16 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
       const d = new Date(m.ts || Date.now());
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
-    if (known.some((k) => k.raw === p.raw || sameTxn(k, p))) continue;
-    const it = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? `Gmail notification (${m.sender || 'Gmail'})` : `SMS from ${m.sender || 'unknown'}` });
+    const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? `Gmail notification (${m.sender || 'Gmail'})` : `SMS from ${m.sender || 'unknown'}` });
+    const it = it0;
+    const dupOf: any = (known as any[]).find((k) => k.raw === it.raw || isDup(k, it as any));
+    if (dupOf) {
+      // same payment already known (SMS + email + notification + re-read): keep one, but let a fuller description replace a poorer one
+      if (dupOf.id && richness(it as any) > richness(dupOf) + 20 && !(dupOf.origFrom || '').startsWith('Email')) upgrades.push({ id: dupOf.id, orig: it.orig || '', origFrom: it.origFrom || '', merchant: it.merchant, category: it.category });
+      continue;
+    }
     items.push(it);
     known.push(it);
   }
-  return { items, scanned: msgs.length, error, permission: perm, notif };
+  return { items, upgrades, scanned: msgs.length, error, permission: perm, notif };
 }

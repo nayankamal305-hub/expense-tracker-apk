@@ -17,12 +17,13 @@ import {
   toDateStr as todayStrOf,
 } from './store';
 import { guessCategory, shortDesc } from './parse';
+import { isDup } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
-import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
+import { applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
@@ -116,7 +117,8 @@ export default function App() {
         for (const acc of accts) {
           if ((await tokenState(acc)) !== 'ok') continue;
           const r = await syncGmailAccount(dbRef.current, acc);
-          if (r.items.length) setDb((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw)), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
+          if (r.upgrades.length) setDb((d) => applyUpgrades(d, r.upgrades));
+          if (r.items.length) setDb((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
         }
       } catch { /* ignore */ }
       busy = false;
@@ -134,10 +136,11 @@ export default function App() {
       busy = true;
       try {
         const r = await autoSync(dbRef.current);
+        if ((r.upgrades || []).length) setDb((d) => applyUpgrades(d, r.upgrades || []));
         if (r.items.length > 0) {
           setDb((d) => ({
             ...d,
-            review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw)), ...d.review],
+            review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review],
             lastSync: new Date().toISOString(),
             lastSyncResult: `Auto-sync found ${r.items.length} new transaction(s)`,
           }));

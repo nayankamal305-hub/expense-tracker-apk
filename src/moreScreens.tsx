@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid } from './store';
+import { applyUpgrades } from './google';
+import { isDup } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -35,8 +37,8 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
 
   function addParsed(p: ReturnType<typeof parseBankSMS>, source: 'sms') {
     if (!p) return;
-    const item = toReviewItem(p, source, db.txns);
-    ctx.update((d) => ({ ...d, review: [item, ...d.review] }));
+    const item = toReviewItem(p, source, db.txns, { time: timeOf(Date.now()) });
+    ctx.update((d) => (d.review.some((x) => isDup(x, item)) || d.txns.some((x) => isDup(x, item)) ? d : { ...d, review: [item, ...d.review] }));
   }
 
   function pasteParse() {
@@ -63,7 +65,8 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
     setMsg('');
     try {
       const r = await autoSync(db, true);
-      if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review] }));
+      if ((r.upgrades || []).length) ctx.update((d) => applyUpgrades(d, r.upgrades || []));
+      if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review] }));
       setPerm(r.permission);
       setMsg(r.permission !== 'granted'
         ? 'SMS permission is not granted yet. Tap "Allow SMS access" first.'
@@ -109,7 +112,8 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
   async function checkNow() {
     setBusy(true);
     const r = await autoSync(db);
-    if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Found ${r.items.length} new` }));
+    if ((r.upgrades || []).length) ctx.update((d) => applyUpgrades(d, r.upgrades || []));
+    if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Found ${r.items.length} new` }));
     setNAccess(r.notif);
     setMsg(`Checked: ${r.items.length} new transactions added to Review.`);
     setBusy(false);

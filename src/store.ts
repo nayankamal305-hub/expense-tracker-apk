@@ -67,6 +67,7 @@ export function emptyDB(): DB {
 }
 
 import { reparseSaved } from './parse';
+import { dedupeList, isDup } from './dedupe';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
@@ -79,6 +80,20 @@ export function loadDB(): DB {
       out.txns = out.txns.map((t) => reparseSaved(t).item);
       out.review = out.review.map((t) => reparseSaved(t).item);
       localStorage.setItem('fix_kind_v19b', '1');
+    }
+    if (!localStorage.getItem('fix_clean_v191')) {
+      const rc = <T extends { orig?: string }>(t: T): T => (t.orig ? { ...t, orig: cleanText(t.orig) } : t);
+      out.txns = out.txns.map(rc);
+      out.review = out.review.map(rc);
+      localStorage.setItem('fix_clean_v191', '1');
+    }
+    if (!localStorage.getItem('dedupe_v191')) {
+      const a = dedupeList(out.txns);
+      out.txns = a.items;
+      // review items that already exist in the ledger or twice inside the queue
+      const r = dedupeList(out.review);
+      out.review = r.items.filter((x) => !out.txns.some((t) => (t.source === 'sms' || t.source === 'email') && isDup(t, x)));
+      localStorage.setItem('dedupe_v191', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
     return out;
@@ -315,18 +330,28 @@ const ENT: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quo
 /** Turn email HTML (or plain text with leftover markup) into clean readable text. Never returns tags, entities or links. */
 export function cleanText(input: string): string {
   let s = String(input || '');
-  s = s.replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(head|style|script|title)[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<\s*(br|\/p|\/div|\/tr|\/li|\/h\d|\/table)\b[^>]*>/gi, '\n')
-    .replace(/<\s*\/t[dh]\s*>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ');
-  s = s.replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ' '; } })
-    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return ' '; } })
-    .replace(/&([a-z]+);/gi, (m, n) => (n.toLowerCase() in ENT ? ENT[n.toLowerCase()] : ' '));
+  for (let pass = 0; pass < 3; pass++) {
+    const before = s;
+    s = s.replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<(head|style|script|title)[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<\s*(br|\/p|\/div|\/tr|\/li|\/h\d|\/table)\b[^>]*>/gi, '\n')
+      .replace(/<\s*\/t[dh]\s*>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      // a tag cut off in the middle (truncated notification / snippet): drop it up to the end
+      .replace(/<\s*\/?[a-zA-Z][^<>]*$/g, ' ')
+      .replace(/<(?:style|script|head)\b[\s\S]*$/i, ' ');
+    s = s.replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ' '; } })
+      .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return ' '; } })
+      .replace(/&([a-z]+);/gi, (m, n) => (n.toLowerCase() in ENT ? ENT[n.toLowerCase()] : ' '));
+    if (s === before || !/[<>]/.test(s)) break; // entity-escaped markup (&lt;td ...&gt;) gets another pass
+  }
   s = s.replace(/[\u200b-\u200f\u2060\ufeff\u00ad\u034f]/g, '')
     .replace(/\u00a0/g, ' ')
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/[{][^{}]*[}]/g, ' ')
+    // leftovers of attributes / inline CSS that lost their tag
+    .replace(/\b(?:valign|align|style|class|width|height|cellpadding|cellspacing|border|bgcolor|colspan|href|src|target|role|dir)\s*=\s*"[^"]*"?/gi, ' ')
+    .replace(/\b(?:font-family|font-size|font-weight|line-height|text-align|color|padding|margin|background(?:-color)?|border(?:-\w+)?|width|height|display|text-decoration)\s*:\s*[^;\n]{0,60};?/gi, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\s*\n\s*/g, '\n')
     .replace(/\n{3,}/g, '\n\n');

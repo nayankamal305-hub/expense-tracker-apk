@@ -6,7 +6,7 @@ import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColo
 import { shortDesc } from './parse';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
-import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
+import { applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
 const stack: { id: number; fn: () => void }[] = [];
@@ -360,6 +360,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
       const r = await syncGmailAccount(db, a, days);
       if (r.error === 'SIGN_IN_NEEDED') { notes.push(`${a}: tap "Sign in again"`); continue; }
       if (r.error) { notes.push(`${a}: ${r.error}`); continue; }
+      if (r.upgrades.length) ctx.update((d) => applyUpgrades(d, r.upgrades));
       total += r.found; notes.push(`${a}: read ${r.read}, ${r.found} new`);
       if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
     }
