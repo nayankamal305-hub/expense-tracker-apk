@@ -55,12 +55,8 @@ def main():
 
     for rel, w, h in splash:
         write_png(os.path.join(ROOT, rel), w, h, BLACK)
-    for d, s in launcher.items():
-        write_png(os.path.join(ROOT, f"mipmap-{d}", "ic_launcher.png"), s, s, LIME)
-        write_png(os.path.join(ROOT, f"mipmap-{d}", "ic_launcher_round.png"), s, s, LIME)
-    for d, s in foreground.items():
-        write_png(os.path.join(ROOT, f"mipmap-{d}", "ic_launcher_foreground.png"), s, s, LIME)
-    print("placeholder icons/splash generated")
+    # Launcher icons are real artwork committed in the repo; never overwrite them here.
+    print("splash images generated (launcher icons left untouched)")
 
 
 if __name__ == "__main__":
