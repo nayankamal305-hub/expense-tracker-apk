@@ -62,7 +62,10 @@ export default function App() {
       const changes: CatChange[] = r.changes;
       setCatToast({ text: `Updated ${r.others} other transaction${r.others === 1 ? '' : 's'} for ${merchant}`, revert: () => { update((d) => undoCategoryChange(d, changes, prevRules)); setCatToast(null); } });
       catTimer.current = setTimeout(() => setCatToast(null), 7000);
-    } else setCatToast(null);
+    } else {
+      setCatToast({ text: r.changes.length ? `Category set. No other items matched "${merchant}".` : `Category already "${cat}". No other items matched "${merchant}".`, revert: () => setCatToast(null) });
+      catTimer.current = setTimeout(() => setCatToast(null), 5000);
+    }
   }
   const [detail, setDetail] = useState<Txn | null>(null);
   const [waNames, setWaNames] = useState<string[]>([]);

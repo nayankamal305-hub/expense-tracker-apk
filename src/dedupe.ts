@@ -112,7 +112,11 @@ export interface CatChange { list: 'txns' | 'review'; id: string; prev: string }
 /** Set the category of one item AND of every other saved / Review item of the same receiver (same kind). Returns what changed so it can be undone. */
 export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, srcId: string, merchant: string, kind: string, category: string, learn: (d: D, m: string, c: string) => D): { db: D; changes: CatChange[]; others: number } {
   const changes: CatChange[] = [];
-  const hit = (t: any) => t.id === srcId || (t.kind === kind && samePayee(t.merchant, merchant));
+  const pk = payeeKey(merchant);
+  const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hit = (t: any) => t.id === srcId || (t.kind === kind && samePayee(t.merchant, merchant)) ||
+    // items titled differently ("Bank debit", email vs SMS): the saved original text still names the payee
+    (pk.length >= 5 && flat(t.orig || t.note || '').includes(flat(pk)));
   const mapList = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
     if (!hit(t) || t.category === category) return t;
     changes.push({ list, id: t.id, prev: t.category });

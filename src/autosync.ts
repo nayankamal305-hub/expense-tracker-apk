@@ -66,11 +66,12 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   const items: ReviewItem[] = [];
   const upgrades: GmailUpgrade[] = [];
   for (const m of msgs) {
-    const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:');
+    const isShare = m.source.startsWith('share:');
+    const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:') || isShare;
     const text = isEmail ? cleanText(`${m.title || ''}. ${m.body}`) : m.body;
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
-    if (isEmail && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
-    if (isEmail && !looksLikeAlert(text)) continue;
+    if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
+    if (isEmail && !isShare && !looksLikeAlert(text)) continue;
     const p = parseBankSMS(text);
     if (!p) continue;
     if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);
@@ -78,8 +79,18 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
       const d = new Date(m.ts || Date.now());
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
-    const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? (m.source.startsWith('gmailapi:') ? `Email · ${m.sender || 'Gmail'}` : `Gmail notification (${m.sender || 'Gmail'})`) : `SMS from ${m.sender || 'unknown'}` });
+    const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? (isShare ? 'Email (selected in Gmail)' : m.source.startsWith('gmailapi:') ? `Email · ${m.sender || 'Gmail'}` : `Gmail notification (${m.sender || 'Gmail'})`) : `SMS from ${m.sender || 'unknown'}` });
     const it = it0;
+    if (isShare) {
+      // text the user selected in the email: complete the matching notification-only item (same amount, same or previous day) instead of adding a copy
+      const halves: any[] = (known as any[]).filter((k) => (k.origFrom || '').startsWith('Gmail notification') && k.kind === it.kind && Math.abs(k.amount - it.amount) < 0.01 && Math.abs(Date.parse(k.date) - Date.parse(it.date)) <= 86400000 * 1.5);
+      if (halves.length >= 1 && !(known as any[]).some((k) => k.raw === it.raw)) {
+        const h = halves.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+        upgrades.push({ id: h.id, orig: it.orig || '', origFrom: it.origFrom || '', merchant: it.merchant, category: it.category });
+        known.splice(known.indexOf(h), 1);
+        continue;
+      }
+    }
     const dupOf: any = (known as any[]).find((k) => k.raw === it.raw || isDup(k, it as any));
     if (dupOf) {
       // same payment already known (SMS + email + notification + re-read): keep one, but let a fuller description replace a poorer one
