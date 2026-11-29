@@ -687,6 +687,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '💬 Add from bank SMS', sub: 'Paste an SMS, or read your phone inbox', screen: 'sms' },
     { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'accounts' },
+    { label: '🗓️ Daily trackers', sub: db.trackers.length ? `${db.trackers.length} tracker${db.trackers.length > 1 ? 's' : ''} · tiffin, milk, paper…` : 'Tiffin, milk, newspaper: reminders + monthly count', screen: 'trackers' },
     { label: '👥 Friends & settle up', sub: 'Who owes you from splits', screen: 'friends' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },

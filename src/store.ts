@@ -62,6 +62,7 @@ export function emptyDB(): DB {
     backupTime: '02:00',
     gmailAccounts: [],
     groups: [],
+    trackers: [],
   };
 }
 
@@ -71,7 +72,7 @@ export function loadDB(): DB {
     if (!raw) return emptyDB();
     const db = JSON.parse(raw) as DB;
     if (!db || db.v !== 1) return emptyDB();
-    return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [] };
+    return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
   } catch {
     return emptyDB();
   }

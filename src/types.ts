@@ -9,6 +9,15 @@ export interface SplitShare {
   pub?: boolean; // Public: friend is told their running due on WhatsApp. Private (default): only you see it.
 }
 
+export interface Tracker {
+  id: string;
+  name: string;
+  price?: number; // per unit (one taken slot)
+  start?: string; // YYYY-MM: counting begins this month
+  times: string[]; // 1 to 3 reminder times HH:MM
+  log: Record<string, ('y' | 'n' | null)[]>; // date -> state per time slot
+}
+
 export interface SplitGroup {
   id: string;
   name: string;
@@ -115,6 +124,7 @@ export interface DB {
   backupTime: string; // HH:MM
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
+  trackers: Tracker[];
 }
 
 export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [

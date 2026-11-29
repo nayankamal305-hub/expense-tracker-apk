@@ -1,0 +1,165 @@
+import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { DB, Tracker } from './types';
+import { fmtINR, uid } from './store';
+import { useBack } from './extra';
+
+const IDS_KEY = 'et_tracker_notif_ids';
+const native = () => Capacitor.isNativePlatform();
+const todayKey = () => dkey(new Date());
+function dkey(d: Date) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function nid(tid: string, slot: number) { let h = 7; for (const c of `${tid}:${slot}`) h = (h * 31 + c.charCodeAt(0)) % 2000000000; return h + 1; }
+
+/** Daily local reminders (free, on the phone): "<name> taken?" with Yes / No buttons. */
+export async function scheduleTrackers(trackers: Tracker[]) {
+  if (!native()) return;
+  try {
+    const old: number[] = JSON.parse(localStorage.getItem(IDS_KEY) || '[]');
+    if (old.length) await LocalNotifications.cancel({ notifications: old.map((id) => ({ id })) });
+    const list: any[] = [];
+    for (const t of trackers) t.times.forEach((tm, i) => {
+      const [h, m] = tm.split(':').map(Number);
+      if (isNaN(h) || isNaN(m)) return;
+      list.push({ id: nid(t.id, i), title: t.name, body: `${t.name} taken?`, actionTypeId: 'TRACK', schedule: { on: { hour: h, minute: m }, allowWhileIdle: true }, extra: { tid: t.id, slot: i } });
+    });
+    localStorage.setItem(IDS_KEY, JSON.stringify(list.map((x) => x.id)));
+    if (list.length) {
+      const p = await LocalNotifications.checkPermissions();
+      if (p.display !== 'granted') { const r = await LocalNotifications.requestPermissions(); if (r.display !== 'granted') return; }
+      await LocalNotifications.registerActionTypes({ types: [{ id: 'TRACK', actions: [{ id: 'yes', title: '✓ Yes' }, { id: 'no', title: '✗ No' }] }] });
+      await LocalNotifications.schedule({ notifications: list });
+    }
+  } catch { /* ignore */ }
+}
+
+let registered = false;
+export function registerTrackerActions(update: (fn: (d: DB) => DB) => void) {
+  if (!native() || registered) return;
+  registered = true;
+  LocalNotifications.addListener('localNotificationActionPerformed', (ev: any) => {
+    const x = ev?.notification?.extra; const a = ev?.actionId;
+    if (!x || (a !== 'yes' && a !== 'no')) return;
+    update((d) => ({ ...d, trackers: d.trackers.map((t) => (t.id === x.tid ? mark(t, todayKey(), x.slot, a === 'yes' ? 'y' : 'n') : t)) }));
+  });
+}
+
+function mark(t: Tracker, date: string, slot: number, v: 'y' | 'n' | null): Tracker {
+  const row = [...(t.log[date] || [])]; while (row.length < t.times.length) row.push(null);
+  row[slot] = v;
+  return { ...t, log: { ...t.log, [date]: row } };
+}
+
+const curMonth = () => todayKey().slice(0, 7);
+function addMonth(m: string, k: number) { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function monthName(m: string) { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' }); }
+
+function stats(t: Tracker, month: string) {
+  const [y, mo] = month.split('-').map(Number);
+  const n = new Date(y, mo, 0).getDate();
+  const start = t.start || '0000-00';
+  const days: { key: string; label: number; y: number; n: number; off: boolean }[] = [];
+  for (let i = 1; i <= n; i++) {
+    const key = `${month}-${String(i).padStart(2, '0')}`;
+    const row = t.log[key] || [];
+    days.push({ key, label: i, y: row.filter((x) => x === 'y').length, n: row.filter((x) => x === 'n').length, off: month < start || key > todayKey() });
+  }
+  const units = days.filter((d) => !(month < start)).reduce((a, d) => a + d.y, 0);
+  return { days, units, missedDays: days.filter((d) => d.y === 0 && d.n > 0).length, cost: units * (t.price || 0) };
+}
+
+export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void } }) {
+  const { db, update } = ctx;
+  const [form, setForm] = useState<Tracker | null>(null);
+  const [sel, setSel] = useState<Record<string, string>>({});
+  const [mon, setMon] = useState<Record<string, string>>({});
+  useBack(true, () => { if (form) setForm(null); else ctx.back(); });
+  useEffect(() => { scheduleTrackers(db.trackers); /* eslint-disable-next-line */ }, [JSON.stringify(db.trackers.map((t) => [t.id, t.name, t.times]))]);
+  const setT = (t: Tracker) => update((d) => ({ ...d, trackers: d.trackers.map((x) => (x.id === t.id ? t : x)) }));
+
+  if (form) {
+    const set = (p: Partial<Tracker>) => setForm({ ...form, ...p });
+    const n = form.times.length;
+    return (
+      <div className="screen">
+        <button className="back-btn" onClick={() => setForm(null)}>‹ Back</button>
+        <div className="greet">{db.trackers.some((x) => x.id === form.id) ? 'Edit tracker' : 'New tracker'}</div>
+        <div className="card">
+          <input className="input" placeholder="Name (Tiffin, Milk, Newspaper…)" value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          <input className="input" inputMode="decimal" placeholder="Price per time (optional, ₹)" value={form.price ? String(form.price) : ''} onChange={(e) => set({ price: parseFloat(e.target.value) || undefined })} />
+          <div className="sub" style={{ marginTop: 8 }}>Start counting from</div>
+          <input className="input" type="month" value={form.start || curMonth()} onChange={(e) => set({ start: e.target.value || curMonth() })} />
+          <div className="sub" style={{ marginTop: 8 }}>How many times a day?</div>
+          <div className="seg">
+            {[1, 2, 3].map((k) => (
+              <button key={k} className={n === k ? 'seg-on' : ''} onClick={() => set({ times: Array.from({ length: k }, (_, i) => form.times[i] || ['13:00', '20:00', '08:00'][i]) })}>{k}×</button>
+            ))}
+          </div>
+          {form.times.map((tm, i) => (
+            <div key={i} className="split-row"><span style={{ flex: 1 }}>Reminder {i + 1}</span>
+              <input className="input" type="time" style={{ width: 130, margin: 0 }} value={tm} onChange={(e) => set({ times: form.times.map((x, j) => (j === i ? e.target.value || x : x)) })} /></div>
+          ))}
+          <div className="sub">At each time your phone shows "{form.name || 'Tracker'} taken?" with Yes / No buttons.</div>
+          <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => {
+            if (!form.name.trim()) return;
+            const t = { ...form, name: form.name.trim() };
+            update((d) => ({ ...d, trackers: d.trackers.some((x) => x.id === t.id) ? d.trackers.map((x) => (x.id === t.id ? t : x)) : [...d.trackers, t] }));
+            setForm(null);
+          }}>Save tracker</button>
+          {db.trackers.some((x) => x.id === form.id) && <button className="link-danger" onClick={() => { if (confirm('Delete this tracker and its history?')) { update((d) => ({ ...d, trackers: d.trackers.filter((x) => x.id !== form.id) })); setForm(null); } }}>Delete tracker</button>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="screen">
+      <button className="back-btn" onClick={ctx.back}>‹ Back</button>
+      <div className="greet">Daily trackers</div>
+      <div className="sub">Tiffin, milk, newspaper… Get a reminder, tap Yes or No, and check each month's count against the vendor's bill.</div>
+      {db.trackers.length === 0 && <div className="empty">No trackers yet.</div>}
+      {db.trackers.map((t) => {
+        const m = mon[t.id] || curMonth();
+        const s = stats(t, m);
+        const day = sel[t.id] || todayKey();
+        const startM = t.start || curMonth();
+        const row = t.log[day] || [];
+        return (
+          <div key={t.id} className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <b style={{ fontSize: 17 }}>{t.name}</b>
+              <button className="btn-small" onClick={() => setForm(t)}>Edit</button>
+            </div>
+            <div className="sub">{t.times.length}× a day at {t.times.join(', ')}{t.price ? ` · ${fmtINR(t.price)} each` : ''}</div>
+            <div className="period-nav">
+              <button disabled={m <= startM} style={{ opacity: m <= startM ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonth(m, -1) })}>‹</button>
+              <span>{monthName(m)}</span>
+              <button disabled={m >= curMonth()} style={{ opacity: m >= curMonth() ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonth(m, 1) })}>›</button>
+            </div>
+            <div className="cal-grid" style={{ gridTemplateColumns: 'repeat(10, 1fr)', margin: '10px 0 6px' }}>
+              {s.days.map((d) => {
+                const bg = d.y > 0 ? (d.y >= t.times.length ? 'var(--accent)' : 'rgba(var(--accent-rgb),.45)') : d.n > 0 ? 'rgba(245,138,160,.55)' : 'var(--cell)';
+                const on = d.y > 0 && d.y >= t.times.length;
+                return <button key={d.key} className="cal-day" disabled={d.off} onClick={() => setSel({ ...sel, [t.id]: d.key })} style={{ opacity: d.off ? .35 : 1, background: bg, color: on ? 'var(--onaccent)' : 'var(--text)', padding: '7px 0', fontSize: 12, outline: d.key === day ? '2px solid var(--text)' : 'none' }}>{d.label}</button>;
+              })}
+            </div>
+            <div className="legend"><span><i style={{ background: 'var(--accent)' }} />Taken</span><span><i style={{ background: 'rgba(245,138,160,.55)' }} />Missed</span><span><i style={{ background: 'var(--cell)' }} />Not marked</span></div>
+            <div className="kv" style={{ marginTop: 8 }}><span>{day === todayKey() ? 'Today' : day}</span><span /></div>
+            {t.times.map((tm, i) => (
+              <div key={i} className="split-row"><span style={{ flex: 1 }}>{tm}</span>
+                <button className="btn-small" style={row[i] === 'y' ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => setT(mark(t, day, i, row[i] === 'y' ? null : 'y'))}>✓ Yes</button>
+                <button className="btn-small" style={row[i] === 'n' ? { background: 'rgba(245,138,160,.6)' } : undefined} onClick={() => setT(mark(t, day, i, row[i] === 'n' ? null : 'n'))}>✗ No</button></div>
+            ))}
+            <div className="stat-row">
+              <div><div className="stat-label">Taken</div><div className="stat-val">{s.units}{t.times.length > 1 ? ' times' : ' days'}</div></div>
+              <div><div className="stat-label">Missed days</div><div className="stat-val">{s.missedDays}</div></div>
+              {t.price ? <div><div className="stat-label">Bill for {monthName(m).split(' ')[0]}</div><div className="stat-val" style={{ color: 'var(--accent)' }}>{fmtINR(s.cost)}</div></div> : null}
+            </div>
+            {t.price ? <div className="sub">{s.units} × {fmtINR(t.price)} = {fmtINR(s.cost)}. Compare with the vendor's bill. Counting starts from {monthName(startM)}.</div> : null}
+          </div>
+        );
+      })}
+      <button className="btn-primary" onClick={() => setForm({ id: uid(), name: '', times: ['13:00'], start: curMonth(), log: {} })}>+ New tracker</button>
+    </div>
+  );
+}

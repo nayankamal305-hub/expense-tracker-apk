@@ -15,6 +15,7 @@
     "@capacitor/core": "8.6.0",
     "@capacitor/filesystem": "^8.0.0",
     "@capacitor/geolocation": "^8.0.0",
+    "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/preferences": "^8.0.0",
     "@capacitor/share": "^8.0.0",
     "@capawesome/capacitor-google-sign-in": "^0.1.4",

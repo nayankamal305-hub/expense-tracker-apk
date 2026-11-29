@@ -16,6 +16,7 @@ import {
 } from './store';
 import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
+import { TrackerScreen, registerTrackerActions } from './tracker';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
@@ -64,6 +65,8 @@ export default function App() {
     CapApp.addListener('backButton', () => { if (!handleBack()) CapApp.exitApp(); }).then((x) => { h = x; }).catch(() => {});
     return () => { h?.remove(); };
   }, []);
+
+  useEffect(() => { registerTrackerActions((fn) => setDb(fn)); }, []);
 
   // Keep the native background worker (closed-app backup + email fetch) up to date
   useEffect(() => {
@@ -183,6 +186,7 @@ export default function App() {
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}
       {screen === 'accounts' && <AccountsScreen ctx={moreCtx} />}
       {screen === 'google' && <GoogleScreen ctx={moreCtx} />}
+      {screen === 'trackers' && <TrackerScreen ctx={moreCtx} />}
       {screen === 'friends' && <FriendsScreen ctx={moreCtx} />}
 
       <nav className="bottom-nav">
