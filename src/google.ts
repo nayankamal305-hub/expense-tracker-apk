@@ -172,3 +172,11 @@ export async function restoreFromDrive(): Promise<DB | null> {
   if (!json || json.v !== 1 || !Array.isArray(json.txns)) throw new Error('INVALID_BACKUP');
   return json as DB;
 }
+
+/** Make sure the login account has a fresh token (tries Google silently, no chooser). */
+export async function ensureLoginToken(): Promise<boolean> {
+  const email = await getLoginEmail();
+  if (!email) return false;
+  if ((await tokenState(email)) === 'ok') return true;
+  try { const r = await googleSignIn(false); return r.email === email; } catch { return false; }
+}

@@ -12,11 +12,12 @@ import {
   categoryColor,
   learnRule,
   timeOf,
+  toDateStr as todayStrOf,
 } from './store';
 import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
 import { TxnDetail, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
-import { syncGmailAccount, getLoginEmail, tokenState } from './google';
+import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
@@ -61,6 +62,32 @@ export default function App() {
     let h: { remove: () => void } | null = null;
     CapApp.addListener('backButton', () => { if (!handleBack()) CapApp.exitApp(); }).then((x) => { h = x; }).catch(() => {});
     return () => { h?.remove(); };
+  }, []);
+
+  // Daily Google Drive backup at the user's time (when the app is open)
+  useEffect(() => {
+    let busy = false;
+    const run = async () => {
+      const d = dbRef.current;
+      if (busy || !d.autoBackup || d.txns.length === 0) return;
+      const now = new Date();
+      const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const today = todayStr();
+      const lastDay = d.lastBackup ? todayStrOf(new Date(d.lastBackup)) : '';
+      if (lastDay === today || hm < d.backupTime) return;
+      busy = true;
+      try {
+        if (!(await getLoginEmail()) || !(await ensureLoginToken())) { busy = false; return; }
+        await backupToDrive(dbRef.current);
+        setDb((x) => ({ ...x, lastBackup: new Date().toISOString(), lastBackupResult: `Auto backup to Google Drive, ${x.txns.length} transactions` }));
+      } catch { /* try again next minute */ }
+      busy = false;
+    };
+    const t = setInterval(run, 60000);
+    const first = setTimeout(run, 6000);
+    const vis = () => { if (document.visibilityState === 'visible') run(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(t); clearTimeout(first); document.removeEventListener('visibilitychange', vis); };
   }, []);
 
   // Gmail API sync (all signed-in accounts) every 5 minutes

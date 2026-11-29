@@ -58,6 +58,8 @@ export function emptyDB(): DB {
     lastBackup: null,
     lastBackupResult: null,
     googleClientId: WEB_CLIENT_ID,
+    autoBackup: true,
+    backupTime: '02:00',
     gmailAccounts: [],
     groups: [],
   };

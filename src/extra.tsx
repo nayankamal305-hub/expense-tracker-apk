@@ -3,7 +3,7 @@ import { Share } from '@capacitor/share';
 import { DB, SplitShare, Txn } from './types';
 import { fmtINR, fmtTime, uid, categoryColor } from './store';
 import { SmsInbox, isNative } from './autosync';
-import { getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive } from './google';
+import { getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
 const stack: { id: number; fn: () => void }[] = [];
@@ -290,8 +290,24 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
             </div>
           </>
         ) : (
-          <button className="btn-primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const e = await loginWithGoogle(); setMsg(`Signed in as ${e}. It also reads this account's bank emails.`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
+          <button className="btn-primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const e = await loginWithGoogle();
+            let note = '';
+            if (db.txns.length === 0) {
+              try { const r = await restoreFromDrive(); if (r) { ctx.update(() => ({ ...r, googleClientId: db.googleClientId, gmailAccounts: r.gmailAccounts || [], groups: r.groups || [] })); note = ` Restored ${r.txns.length} transactions from your Google backup.`; } } catch { /* no backup yet */ }
+            }
+            setMsg(`Signed in as ${e}. It also reads this account's bank emails.${note}`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
         )}
+      </div>
+      <div className="card">
+        <div className="card-title">Daily backup</div>
+        <div className="sub">Like WhatsApp chat backup: once a day to your login account's hidden Google Drive storage. A new install restores from it right after you sign in (if the app is empty).</div>
+        <label className="check-row" style={{ marginTop: 8 }}><input type="checkbox" checked={db.autoBackup} onChange={(ev) => ctx.update((d) => ({ ...d, autoBackup: ev.target.checked }))} /> Back up automatically every day</label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+          <span className="sub">At</span>
+          <input className="input" type="time" style={{ width: 130, margin: 0 }} value={db.backupTime} onChange={(ev) => ctx.update((d) => ({ ...d, backupTime: ev.target.value || '02:00' }))} />
+        </div>
+        <div className="sub" style={{ marginTop: 6 }}>{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'No backup yet.'}</div>
+        <div className="sub">Runs when the app is open at or after that time (Android does not let this app wake itself with Google sign-in). Open the app once a day, or tap Back up now.</div>
       </div>
       <div className="card">
         <div className="card-title">Gmail accounts to read bank emails (2-3)</div>

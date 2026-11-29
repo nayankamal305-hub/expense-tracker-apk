@@ -110,6 +110,8 @@ export interface DB {
   lastBackup: string | null;
   lastBackupResult: string | null;
   googleClientId: string;
+  autoBackup: boolean; // daily backup to Google Drive
+  backupTime: string; // HH:MM
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
 }
