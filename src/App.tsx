@@ -7,6 +7,8 @@ import {
   todayStr,
   uid,
   mainLine,
+  cmpReviewNewest,
+  dayLabel,
   fmtINR,
   ruleCategory,
   allCategories,
@@ -456,13 +458,13 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
           <>
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
-              {db.review.slice(0, 60).map((r) => (
+              {[...db.review].sort(cmpReviewNewest).slice(0, 60).map((r) => (
                 <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : 'var(--line)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <b>{r.merchant}</b>
                     <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
-                  <div className="sub">{r.date} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
+                  <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word' }}>{mainLine(r.raw)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                     <select className="input" style={{ flex: 1 }} value={cats[r.id] || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>

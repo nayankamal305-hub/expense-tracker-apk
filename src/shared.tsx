@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DB } from './types';
-import { fmtINR } from './store';
-import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, Joined, GroupData } from './cloud';
+import { fmtINR, dayLabel, timeOf } from './store';
+import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, feedKey, Joined, GroupData, GPay, GSplit } from './cloud';
 
 type Ctx = { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void };
 
@@ -17,6 +17,7 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
   }
   useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60 * 1000); return () => clearInterval(t); /* eslint-disable-next-line */ }, []);
   const bal = useMemo(() => (d ? balances(d) : null), [d]);
+  const feed = useMemo(() => (d ? [...d.splits.map((s) => ({ s, p: null as GPay | null, k: feedKey(s.date, s.time, s.at) })), ...d.pays.map((p) => ({ s: null as GSplit | null, p, k: feedKey(p.date, undefined, p.at) }))].sort((x, y) => y.k.localeCompare(x.k)) : []), [d]);
   if (!d || !bal) return (<div className="screen"><button className="back-btn" onClick={onBack}>‹ Back</button><div className="empty">{err || 'Loading group…'}</div></div>);
   const nm = (id: string) => (id === me ? 'You' : d.people.find((p) => p.id === id)?.name || id);
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); await refresh(); } catch (e: any) { setErr(String(e?.message || e).slice(0, 120)); } setBusy(false); };
@@ -61,18 +62,17 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
       <div className="card">
         <div className="card-title">History</div>
         {d.splits.length === 0 && d.pays.length === 0 && <div className="sub">No expenses yet.</div>}
-        {d.splits.map((s) => (
-          <div key={s.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{s.merchant}</b><b>{fmtINR(s.amount)}</b></div>
-            <div className="sub">{s.date} · paid by {nm(s.payer)}</div>
-            {s.note && <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{s.note}</div>}
-            <div className="sub">{Object.entries(s.shares || {}).map(([id, v]) => `${nm(id)} ${fmtINR(v)}`).join(' · ')}</div>
+        {feed.map((f) => f.s ? (
+          <div key={f.s.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{f.s.merchant}</b><b>{fmtINR(f.s.amount)}</b></div>
+            <div className="sub">{dayLabel(f.s.date, f.s.time)} · paid by {nm(f.s.payer)}</div>
+            {f.s.note && <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{f.s.note}</div>}
+            <div className="sub">{Object.entries(f.s.shares || {}).map(([id, v]) => `${nm(id)} ${fmtINR(v)}`).join(' · ')}</div>
           </div>
-        ))}
-        {d.pays.map((p) => (
-          <div key={p.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>✓ {nm(p.from)} paid {nm(p.to)}</b><b>{fmtINR(p.amount)}</b></div>
-            <div className="sub">{p.date}</div>
+        ) : (
+          <div key={f.p!.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>✓ {nm(f.p!.from)} paid {nm(f.p!.to)}</b><b>{fmtINR(f.p!.amount)}</b></div>
+            <div className="sub">{dayLabel(f.p!.date, f.p!.at ? timeOf(f.p!.at) : undefined)}</div>
           </div>
         ))}
       </div>

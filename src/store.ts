@@ -236,11 +236,12 @@ export function prevMonthKey(key: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export function exportCSV(txns: Txn[]): string {
+export function exportCSV(list: Txn[]): string {
+  const txns = [...list].sort(cmpNewest); // newest first, by exact time
   const esc = (v: string) => '"' + String(v).replace(/"/g, '""') + '"';
-  const rows = [['Date', 'Type', 'Merchant', 'Category', 'Amount (INR)', 'Location', 'Note'].join(',')];
+  const rows = [['Date', 'Day', 'Time', 'Type', 'Merchant', 'Category', 'Amount (INR)', 'Location', 'Note'].join(',')];
   for (const t of txns) {
-    rows.push([t.date, t.kind, esc(t.merchant), esc(t.category), String(t.amount), esc(t.location || ''), esc(t.note || '')].join(','));
+    rows.push([t.date, dayLabel(t.date).split(' ')[0], t.time || timeOf(t.createdAt), t.kind, esc(t.merchant), esc(t.category), String(t.amount), esc(t.location || ''), esc(t.note || '')].join(','));
   }
   return rows.join('\n');
 }
@@ -295,4 +296,8 @@ export function mainLine(orig: string): string {
   const parts = flat.split(/(?<=[.!?])\s+/);
   const hit = parts.find((s) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(s)) || parts[0] || flat;
   return hit.length > 140 ? hit.slice(0, 137) + '…' : hit;
+}
+
+export function cmpReviewNewest(a: { date: string; time?: string }, b: { date: string; time?: string }): number {
+  return (b.date + ' ' + (b.time || '00:00')).localeCompare(a.date + ' ' + (a.time || '00:00'));
 }

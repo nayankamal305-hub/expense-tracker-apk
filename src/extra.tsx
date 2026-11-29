@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
-import { allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf, mainLine } from './store';
+import { cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf, mainLine } from './store';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
@@ -223,7 +223,7 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp }: {
 /* ---------- Public splits: running dues + prefilled WhatsApp message ---------- */
 export function duesFor(db: DB, name: string, onlyPublic: boolean) {
   let total = 0; const items: string[] = []; let phone: string | undefined;
-  for (const t of [...db.txns].sort((a, b) => (a.date < b.date ? -1 : 1))) for (const s of t.splits || []) {
+  for (const t of [...db.txns].sort(cmpNewest)) for (const s of t.splits || []) {
     if (s.name !== name || s.settled || s.share <= 0) continue;
     if (onlyPublic && !s.pub) continue;
     total += s.share; items.push(`${t.date.slice(5).split('-').reverse().join('/')} ${t.merchant} ${fmtINR(s.share)}`);
@@ -240,9 +240,9 @@ function waNumber(p?: string): string | null {
   return d.length >= 11 ? d : null;
 }
 export function dueMessage(name: string, total: number, items: string[]) {
-  const shown = items.slice(-10);
+  const shown = items.slice(0, 10); // newest first
   const more = items.length - shown.length;
-  return `Hi ${name.split(' ')[0]}, your running due to me is ${fmtINR(total)}.\n${more > 0 ? `(+${more} earlier)\n` : ''}${shown.join('\n')}\nTotal due: ${fmtINR(total)}`;
+  return `Hi ${name.split(' ')[0]}, your running due to me is ${fmtINR(total)}.\n${shown.join('\n')}${more > 0 ? `\n(+${more} earlier)` : ''}\nTotal due: ${fmtINR(total)}`;
 }
 export async function sendWhatsApp(name: string, total: number, items: string[], phone?: string, footer = ''): Promise<string> {
   const text = dueMessage(name, total, items) + footer;
@@ -265,7 +265,7 @@ export function WaSheet({ db, names, close }: { db: DB; names: string[]; close: 
           return (
             <div key={n} className="card" style={{ margin: '8px 0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{n}</b><b>{fmtINR(d.total)}</b></div>
-              <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{d.items.slice(-5).join('\n')}</div>
+              <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{d.items.slice(0, 5).join('\n')}</div>
               <button className="btn-primary" onClick={async () => { const g = db.groups.find((x) => x.cloud && x.members.some((m) => m.name === n)); setMsg(await sendWhatsApp(n, d.total, d.items, d.phone, g ? `\n\nSee every expense in the app: More > Shared groups > Join a group. Group "${g.name}", code ${g.cloud!.code}, with your own number.` : '')); }}>Send on WhatsApp</button>
             </div>
           );
@@ -283,7 +283,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
   const [msg, setMsg] = useState('');
   const owed = useMemo(() => {
     const m = new Map<string, { name: string; phone?: string; total: number; items: string[] }>();
-    for (const t of db.txns) for (const s of t.splits || []) {
+    for (const t of [...db.txns].sort(cmpNewest)) for (const s of t.splits || []) {
       if (s.settled || s.share <= 0) continue;
       const e = m.get(s.name) || { name: s.name, phone: s.phone, total: 0, items: [] };
       e.total += s.share; e.items.push(`${t.merchant} ${fmtINR(s.share)} (${t.date})`);

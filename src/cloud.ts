@@ -1,6 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 import { DB, SplitGroup, Txn } from './types';
-import { uid } from './store';
+import { uid, timeOf } from './store';
 
 /* Friend sync: Firebase (free Spark plan). The key below is a public client key by design; access is controlled by the Firestore rules. */
 const API_KEY = 'AIzaSyAma0gxsn3TDGrq1ubCZN7femnckCTLb3I';
@@ -124,7 +124,7 @@ export async function pushTxn(db: DB, t: Txn): Promise<boolean> {
     let others = 0;
     for (const s of t.splits) { const p = phone10(s.phone); if (p.length !== 10) return false; shares[p] = round2(s.share); others += s.share; }
     shares.owner = round2(t.amount - others);
-    await fsSet(`groups/${g.cloud!.gid}/splits/${t.id}`, { payer: 'owner', merchant: t.merchant, amount: t.amount, date: t.date, note: t.note || '', shares, at: t.createdAt });
+    await fsSet(`groups/${g.cloud!.gid}/splits/${t.id}`, { payer: 'owner', merchant: t.merchant, amount: t.amount, date: t.date, note: t.note || '', shares, at: t.createdAt, time: t.time || timeOf(t.createdAt) });
     return true;
   } catch { return false; }
 }
@@ -156,7 +156,7 @@ export async function joinGroup(phoneRaw: string, code: string): Promise<Joined>
 export async function leaveJoined(gid: string) { await writePref(PREF_JOINED, (await joinedGroups()).filter((x) => x.gid !== gid)); }
 
 /* ---- Shared view ---- */
-export interface GSplit { id: string; payer: string; merchant: string; amount: number; date: string; note: string; shares: Record<string, number>; at?: number }
+export interface GSplit { id: string; payer: string; merchant: string; amount: number; date: string; note: string; shares: Record<string, number>; at?: number; time?: string }
 export interface GPay { id: string; from: string; to: string; amount: number; date: string; note?: string; at?: number }
 export interface GroupData { name: string; owner: string; people: { id: string; name: string }[]; splits: GSplit[]; pays: GPay[]; fetched: number }
 
@@ -164,9 +164,10 @@ export async function loadGroup(gid: string): Promise<GroupData> {
   const g = await fsGet(`groups/${gid}`);
   const [splits, pays] = await Promise.all([fsList(`groups/${gid}/splits`), fsList(`groups/${gid}/payments`)]);
   const people = [{ id: 'owner', name: g.ownerName || 'Owner' }, ...((g.people || []) as { phone: string; name: string }[]).map((p) => ({ id: p.phone, name: p.name }))];
-  splits.sort((a: any, b: any) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0)));
   return { name: g.name, owner: g.owner, people, splits: splits as GSplit[], pays: pays as GPay[], fetched: Date.now() };
 }
+
+export const feedKey = (date: string, time?: string, at?: number) => date + ' ' + (time || (at ? timeOf(at) : '00:00'));
 
 export interface Balances {
   paid: Record<string, number>; share: Record<string, number>; net: Record<string, number>;
@@ -198,5 +199,5 @@ export async function addGroupExpense(gid: string, d: GroupData, me: string, mer
   const shares: Record<string, number> = {};
   d.people.forEach((p) => { shares[p.id] = each; });
   shares[me] = round2(amount - each * (d.people.length - 1));
-  await fsSet(`groups/${gid}/splits/${uid()}`, { payer: me, merchant, amount, date: new Date().toISOString().slice(0, 10), note, shares, at: Date.now() });
+  await fsSet(`groups/${gid}/splits/${uid()}`, { payer: me, merchant, amount, date: new Date().toISOString().slice(0, 10), note, shares, at: Date.now(), time: timeOf(Date.now()) });
 }
