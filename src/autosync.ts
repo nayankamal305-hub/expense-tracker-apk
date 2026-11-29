@@ -4,6 +4,7 @@ import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
 import { isDup, richness } from './dedupe';
+import { looksLikeAlert, noteMailStatus, receivedDate } from './google';
 import type { GmailUpgrade } from './google';
 
 interface RawMsg { source: string; sender: string; title?: string; body: string; ts: number }
@@ -69,14 +70,15 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     const text = isEmail ? cleanText(`${m.title || ''}. ${m.body}`) : m.body;
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
+    if (isEmail && !looksLikeAlert(text)) continue;
     const p = parseBankSMS(text);
     if (!p) continue;
-    // notifications/emails carry no date of their own: use the time we saw them
-    if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
+    if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);
+    else if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
       const d = new Date(m.ts || Date.now());
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
-    const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? `Gmail notification (${m.sender || 'Gmail'})` : `SMS from ${m.sender || 'unknown'}` });
+    const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? (m.source.startsWith('gmailapi:') ? `Email · ${m.sender || 'Gmail'}` : `Gmail notification (${m.sender || 'Gmail'})`) : `SMS from ${m.sender || 'unknown'}` });
     const it = it0;
     const dupOf: any = (known as any[]).find((k) => k.raw === it.raw || isDup(k, it as any));
     if (dupOf) {
@@ -87,5 +89,8 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     items.push(it);
     known.push(it);
   }
+  const byAcct = new Map<string, number>();
+  for (const m of msgs) if (m.source.startsWith('gmailapi:')) byAcct.set(m.sender || m.source.slice(9), (byAcct.get(m.sender || m.source.slice(9)) || 0) + 1);
+  for (const [acct, n] of byAcct) await noteMailStatus({ email: acct, read: n, found: items.filter((i) => (i.origFrom || '').includes(acct)).length, completed: upgrades.length }, 'background check');
   return { items, upgrades, scanned: msgs.length, error, permission: perm, notif };
 }

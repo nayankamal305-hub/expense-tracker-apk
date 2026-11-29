@@ -163,7 +163,9 @@ export function detailText(t: { kind: string; merchant: string; orig?: string })
     if (/^(https?:|www\.)/i.test(ln) || /^(?:hi|hello|dear)\b[^.]{0,30},?$/i.test(ln)) continue;
     out.push(ln);
   }
-  let res = out.join('\n').replace(/\n{2,}/g, '\n').trim();
+  // the subject line is usually the start of the body sentence: keep only the fuller one
+  const uniq = out.filter((l, i) => !out.slice(i + 1).some((m) => l.length > 8 && (m.startsWith(l.replace(/[.\s]+$/, '')) || m === l)));
+  let res = uniq.join('\n').replace(/\n{2,}/g, '\n').trim();
   if (!res) return '';
   const generic = /^bank (debit|credit)$/i.test(t.merchant);
   const first = t.merchant.toLowerCase().split(' ')[0];

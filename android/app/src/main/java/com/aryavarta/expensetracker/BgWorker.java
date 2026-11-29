@@ -33,7 +33,7 @@ public class BgWorker extends Worker {
 
     public BgWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
 
-    private static String token(Context c, String email) throws Exception {
+    static String token(Context c, String email) throws Exception {
         List<Scope> scopes = Arrays.asList(
             new Scope("https://www.googleapis.com/auth/gmail.readonly"),
             new Scope("https://www.googleapis.com/auth/drive.appdata"));
@@ -124,7 +124,7 @@ public class BgWorker extends Worker {
         JSONArray senders = cfg.optJSONArray("senders");
         if (accts == null || accts.length() == 0) return;
         StringBuilder sb = new StringBuilder();
-        if (senders != null) for (int i = 0; i < senders.length(); i++) { if (i > 0) sb.append(" OR "); sb.append("from:").append(senders.getString(i)); }
+        if (senders != null) for (int i = 0; i < senders.length(); i++) { sb.append("from:").append(senders.getString(i)).append(" OR "); }
         String err = null;
         for (int a = 0; a < accts.length(); a++) {
             String email = accts.getString(a);
@@ -132,14 +132,16 @@ public class BgWorker extends Worker {
                 String tok = token(c, email);
                 if (tok == null) { err = "SIGN_IN_NEEDED " + email; continue; }
                 long since = sp.getLong("mailAt_" + email, System.currentTimeMillis() - 3L * 86400000L) - 3600000L;
-                String q = "(" + sb + " OR subject:(debited OR credited OR transaction OR UPI)) after:" + (since / 1000);
-                JSONObject list = new JSONObject(http("GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=40&q=" + URLEncoder.encode(q, "UTF-8"), tok, null, null));
+                String q = "(" + sb + "subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR \"credit card\" OR \"card alert\") OR debited OR credited OR spent OR RRN OR UTR) -category:promotions -category:forums after:" + (since / 1000);
+                JSONObject list = new JSONObject(http("GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=" + URLEncoder.encode(q, "UTF-8"), tok, null, null));
                 JSONArray ms = list.optJSONArray("messages");
                 if (ms != null) for (int i = 0; i < ms.length(); i++) {
                     JSONObject m = new JSONObject(http("GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + ms.getJSONObject(i).getString("id") + "?format=full", tok, null, null));
                     String[] out = new String[] { "", "" };
                     walk(m.optJSONObject("payload"), out);
-                    String text = !out[0].isEmpty() ? out[0] : out[1].replaceAll("(?s)<style.*?</style>", " ").replaceAll("<[^>]+>", " ").replaceAll("&nbsp;", " ").replaceAll("\\s+", " ").trim();
+                    String htmlText = out[1].replaceAll("(?is)<(style|script|head).*?</\\1>", " ").replaceAll("(?i)</(p|div|tr|li|h\\d|table)>|<br\\s*/?>", "\n").replaceAll("<[^>]*>", " ").replaceAll("&nbsp;", " ").replaceAll("&amp;", "&").replaceAll("[ \\t]+", " ").replaceAll("\\s*\\n\\s*", "\n").trim();
+                    // HTML-only mails (Slice etc.) often have a tiny plain part without the details table: use the fuller one
+                    String text = (out[0].isEmpty() || htmlText.length() > out[0].length() * 1.3) && !htmlText.isEmpty() ? htmlText : out[0];
                     if (text.isEmpty()) text = m.optString("snippet");
                     String subj = "";
                     JSONArray hs = m.optJSONObject("payload") == null ? null : m.optJSONObject("payload").optJSONArray("headers");

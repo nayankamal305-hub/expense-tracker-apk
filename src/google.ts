@@ -28,17 +28,60 @@ export async function getLoginEmail(): Promise<string | null> {
   return r.value || null;
 }
 
+/** Ask Google Play services for a fresh token of an already-authorised account (no screen). Null when the user has to sign in again. */
+async function refreshSilently(email: string): Promise<string | null> {
+  try {
+    const { SmsInbox, isNative } = await import('./autosync');
+    if (!isNative()) return null;
+    const r = await SmsInbox.gmailToken({ email });
+    if (!r?.token) return null;
+    const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+    a[email.toLowerCase()] = { token: r.token, exp: Date.now() + 50 * 60 * 1000 };
+    await writeJSON(PREF_ACCOUNTS, a);
+    return r.token;
+  } catch { return null; }
+}
+
 export async function tokenState(email: string): Promise<'ok' | 'expired' | 'none'> {
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   const s = a[email.toLowerCase()];
   if (!s) return 'none';
-  return s.exp > Date.now() + 60000 ? 'ok' : 'expired';
+  if (s.exp > Date.now() + 60000) return 'ok';
+  return (await refreshSilently(email)) ? 'ok' : 'expired';
 }
 
 export async function getToken(email: string): Promise<string | null> {
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   const s = a[email.toLowerCase()];
-  return s && s.exp > Date.now() + 30000 ? s.token : null;
+  if (s && s.exp > Date.now() + 30000) return s.token;
+  return s ? await refreshSilently(email) : null;
+}
+
+export interface MailStatusRow { email: string; read: number; found: number; completed: number; error?: string }
+export interface MailStatus { at: number; rows: MailStatusRow[]; note?: string }
+const PREF_STATUS = 'gmail_status_v1';
+export async function getMailStatus(): Promise<MailStatus | null> { return readJSON<MailStatus | null>(PREF_STATUS, null); }
+export async function setMailStatus(st: MailStatus): Promise<void> { await writeJSON(PREF_STATUS, st); }
+export async function noteMailStatus(row: MailStatusRow, note?: string): Promise<void> {
+  const cur = (await getMailStatus()) || { at: 0, rows: [] };
+  const rows = [...cur.rows.filter((r) => r.email !== row.email), row];
+  await setMailStatus({ at: Date.now(), rows, note: note ?? cur.note });
+}
+
+/** Gmail search that finds bank / card alerts from ANY sender (the sender list alone missed e.g. Slice, whose subject has no "debited"). */
+export function gmailQuery(senders: string[], sinceSec: number): string {
+  const from = senders.map((s) => `from:${s} OR `).join('');
+  return `(${from}subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR "credit card" OR "card alert") OR debited OR credited OR spent OR RRN OR UTR) -category:promotions -category:forums after:${sinceSec}`;
+}
+/** Marketing mail talks about Rs/UPI too: a real alert states a money movement. */
+/** Emails: use the day the mail arrived (same day the notification and SMS carry) unless the text names a clearly different day (statements). */
+export function receivedDate(textDate: string, ts: number, text: string): string {
+  const rec = toDateStr(new Date(ts));
+  if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) return rec;
+  return Math.abs(Date.parse(textDate) - Date.parse(rec)) <= 86400000 * 1.5 ? rec : textDate;
+}
+export function looksLikeAlert(text: string): boolean {
+  return /\b(debited|credited|spent|sent|paid|withdrawn|received|purchase[d]?|deducted|refund(?:ed)?)\b/i.test(text) || /\b(?:dr|cr)\./i.test(text);
 }
 
 /** Opens Google's own account chooser + consent screen. No keys are ever typed in the app. */
@@ -120,19 +163,18 @@ export interface GmailResult { email: string; read: number; found: number; items
 /** Read bank transaction emails of ONE signed-in account straight from the Gmail API. */
 export async function syncGmailAccount(db: DB, email: string, days?: number): Promise<GmailResult> {
   const token = await getToken(email);
-  if (!token) return { email, read: 0, found: 0, items: [], upgrades: [], error: 'SIGN_IN_NEEDED' };
+  if (!token) { await noteMailStatus({ email, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: tap Sign in again' }); return { email, read: 0, found: 0, items: [], upgrades: [], error: 'SIGN_IN_NEEDED' }; }
   const last = await readJSON<Record<string, number>>(PREF_LAST, {});
   const hasNotif = [...db.txns, ...db.review].some((t) => (t.origFrom || '').startsWith('Gmail notification'));
   let sinceMs = days ? Date.now() - days * 86400000 : last[email] ? last[email] - 3600000 : Date.now() - 30 * 86400000;
   if (!days && hasNotif) sinceMs = Math.min(sinceMs, Date.now() - 7 * 86400000); // re-read recent mail to complete notification-only items
 
-  const senders = db.emailSenders.map((s) => `from:${s}`).join(' OR ');
-  const q = `(${senders} OR subject:(debited OR credited OR transaction OR UPI)) after:${Math.floor(sinceMs / 1000)}`;
+    const q = gmailQuery(db.emailSenders, Math.floor(sinceMs / 1000));
   const items: ReviewItem[] = [];
   const upgrades: GmailUpgrade[] = [];
   let read = 0;
   try {
-    const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 60}`);
+    const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 100}`);
     const ids: string[] = (list.messages || []).map((m: any) => m.id);
     const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
     for (const id of ids) {
@@ -141,10 +183,11 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         read++;
         const text = (await bodyOf(msg.payload, token, id)) || cleanText(msg.snippet || '');
         const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
+        if (!looksLikeAlert(`${subj}. ${text}`)) continue;
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) continue;
         const ts = Number(msg.internalDate) || Date.now();
-        if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(`${subj}. ${text}`)) p.date = toDateStr(new Date(ts));
+        p.date = receivedDate(p.date, ts, `${subj}. ${text}`);
         const cand = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
         const dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
         if (dupOf) {
@@ -161,7 +204,9 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
     }
     last[email] = Date.now();
     await writeJSON(PREF_LAST, last);
+    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length });
   } catch (e: any) {
+    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, error: String(e?.message || e).slice(0, 160) });
     return { email, read, found: items.length, items, upgrades, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
   }
   return { email, read, found: items.length, items, upgrades };

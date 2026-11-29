@@ -3,6 +3,7 @@ import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
 import { applyUpgrades } from './google';
+import { MailStatusCard } from './extra';
 import { isDup } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -121,6 +122,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
 
   return (
     <ScreenShell title="Email auto-sync" back={ctx.back}>
+      <MailStatusCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
         <div className="sub">Bank emails are read straight from the Gmail app on this phone. No Google sign-in, no API key, no setup in Google Cloud.</div>

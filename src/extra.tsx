@@ -6,7 +6,8 @@ import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColo
 import { shortDesc } from './parse';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
-import { applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
+import { isDup } from './dedupe';
+import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
 const stack: { id: number; fn: () => void }[] = [];
@@ -370,6 +371,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
     <div className="screen">
       <button className="back-btn" onClick={ctx.back}>‹ Back</button>
       <div className="greet">Google account</div>
+      <MailStatusCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Login & backup account</div>
         <div className="sub">One account only. Your backup goes to this account's hidden app storage on Google Drive.</div>
@@ -425,6 +427,45 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
         <div className="sub" style={{ marginTop: 8 }}>Google shows an "unverified app" screen the first time: tap Advanced, then Continue. This is a personal build, only approved test accounts can sign in. Google asks you to sign in again about once a week.</div>
       </div>
       {msg && <div className="notice" style={{ whiteSpace: 'pre-line' }}>{msg}</div>}
+    </div>
+  );
+}
+
+export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [st, setSt] = useState<MailStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [tick, setTick] = useState(0);
+  useEffect(() => { getMailStatus().then(setSt); }, [tick]);
+  const pending = [...db.txns, ...db.review].filter((t) => (t.origFrom || '').startsWith('Gmail notification')).length;
+  async function syncNow() {
+    setBusy(true); setMsg('');
+    try {
+      const login = await getLoginEmail();
+      const accts = [...new Set([...(login ? [login] : []), ...db.gmailAccounts])];
+      if (!accts.length) { setMsg('No Google account is signed in yet. Sign in under Google account first.'); }
+      let found = 0, done = 0; const errs: string[] = [];
+      for (const a of accts) {
+        const r = await syncGmailAccount(db, a, 7);
+        if (r.error) errs.push(`${a}: ${r.error === 'SIGN_IN_NEEDED' ? 'sign in again' : r.error}`);
+        if (r.upgrades.length) update((d) => applyUpgrades(d, r.upgrades));
+        if (r.items.length) update((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
+        found += r.found; done += r.upgrades.length;
+      }
+      if (accts.length) setMsg(errs.length ? `Problem: ${errs.join('; ')}` : `Done: ${found} new in Review, ${done} existing items completed with full details.`);
+    } catch (e: any) { setMsg(`Problem: ${String(e?.message || e).slice(0, 160)}`); }
+    setBusy(false); setTick((x) => x + 1);
+  }
+  return (
+    <div className="card">
+      <div className="card-title">Email sync status</div>
+      <div className="sub">{st ? `Last email check: ${new Date(st.at).toLocaleString()}${st.note ? ' (' + st.note + ')' : ''}` : 'No email check has run yet.'}</div>
+      {st?.rows.map((r) => (
+        <div key={r.email} className="sub" style={{ marginTop: 4 }}>{r.email}: read {r.read} emails, {r.found} new, {r.completed} completed with full details{r.error ? ` · Error: ${r.error}` : ''}</div>
+      ))}
+      <div className="sub" style={{ marginTop: 4 }}>{pending > 0 ? `${pending} item(s) came only from a Gmail notification preview and are waiting for their full email.` : 'No items are waiting for full email details.'}</div>
+      {msg && <div className="sub" style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{msg}</div>}
+      <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={syncNow}>{busy ? 'Checking…' : 'Sync now (last 7 days)'}</button>
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
-import { applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
+import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
@@ -130,12 +130,12 @@ export default function App() {
         const login = await getLoginEmail();
         const accts = [...new Set([...(login ? [login] : []), ...dbRef.current.gmailAccounts])];
         for (const acc of accts) {
-          if ((await tokenState(acc)) !== 'ok') continue;
+          if ((await tokenState(acc)) !== 'ok') { await noteMailStatus({ email: acc, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: open Email auto-sync and tap Sign in again' }); continue; }
           const r = await syncGmailAccount(dbRef.current, acc);
           if (r.upgrades.length) setDb((d) => applyUpgrades(d, r.upgrades));
           if (r.items.length) setDb((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
         }
-      } catch { /* ignore */ }
+      } catch (e: any) { await noteMailStatus({ email: 'Gmail', read: 0, found: 0, completed: 0, error: String(e?.message || e).slice(0, 140) }); }
       busy = false;
     };
     const first = setTimeout(run, 4000);

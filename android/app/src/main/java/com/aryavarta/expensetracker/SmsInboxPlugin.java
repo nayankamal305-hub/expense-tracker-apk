@@ -162,6 +162,20 @@ public class SmsInboxPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Fresh Gmail access token for an already-authorised account, from Google Play services, with no screen. */
+    @PluginMethod
+    public void gmailToken(PluginCall call) {
+        final String email = call.getString("email", "");
+        new Thread(() -> {
+            try {
+                String t = BgWorker.token(getContext(), email);
+                JSObject r = new JSObject();
+                if (t == null) r.put("needsUser", true); else r.put("token", t);
+                call.resolve(r);
+            } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        }).start();
+    }
+
     @PluginMethod
     public void drainQueue(PluginCall call) {
         JSONArray arr = Queue.drain(getContext());
