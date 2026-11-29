@@ -24,6 +24,9 @@ import {
   toDateStr,
   fmtTime,
   budgetLimit,
+  cmpNewest,
+  timeOf,
+  dayLabel,
 } from './store';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -101,11 +104,12 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
           </span>
         </div>
         <div className="txn-meta">
-          {t.category} · {t.date.slice(5)}{t.time ? ` · ${fmtTime(t.time)}` : ''}
+          {t.category} · {dayLabel(t.date, t.time || timeOf(t.createdAt))}
           {t.location ? ` · 📍 ${t.location}` : ''}
           {t.splits && t.splits.length > 0 ? ' · 👥 split' : ''}
           {t.receipt ? ' · 🧾' : ''}
         </div>
+        {t.kind === 'expense' && !(t.splits && t.splits.length) && <button className="btn-small" style={{ marginTop: 6 }} onClick={(e) => { e.stopPropagation(); onEdit(t); }}>👥 Split</button>}
       </div>
       <button className="icon-btn" onClick={(e) => { e.stopPropagation(); onDelete(t.id); }} aria-label="Delete">✕</button>
     </div>
@@ -141,7 +145,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
   const projected = dailyAvg * daysInMonth;
   const unpaid = db.bills.filter((b) => !b.paid).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
   const recent = [...db.txns]
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+    .sort(cmpNewest)
     .filter((t) => !query || t.merchant.toLowerCase().includes(query.toLowerCase()) || t.category.toLowerCase().includes(query.toLowerCase()) || (t.location || '').toLowerCase().includes(query.toLowerCase()))
     .slice(0, 25);
 
@@ -518,7 +522,7 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
     const q = query.toLowerCase();
     tx = tx.filter((t) => t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.location || '').toLowerCase().includes(q));
   }
-  tx = [...tx].sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || b.createdAt - a.createdAt);
+  tx = [...tx].sort(cmpNewest);
   const spent = tx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
   const income = tx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
 

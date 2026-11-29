@@ -34,17 +34,24 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   const amount = parseFloat(amtMatch[1].replace(/,/g, ''));
   if (!amount || amount <= 0) return null;
 
-  const isCredit = /credited|received|deposited|credit\b|refund/.test(lower) && !/debited/.test(lower);
+  const isCredit = /credited|received|deposited|refund|\bcr\b/.test(lower) && !/debited|spent|withdrawn|purchase/.test(lower);
   const kind: 'expense' | 'income' = isCredit ? 'income' : 'expense';
 
   // Merchant: after "at", "to", "via", "towards", "for", "from"
   let merchant = '';
-  const m1 = text.match(/(?:\bat|to|via|towards|for)\s+([A-Za-z0-9][A-Za-z0-9 .&'_-]{1,40})/i);
-  if (m1) {
-    merchant = m1[1]
-      .replace(/\s*(on|dated?|ref|upi|txn|a\/c|bal|avl|available).*/i, '')
-      .replace(/[^A-Za-z0-9 .&'_-]/g, '')
-      .trim();
+  const STOP = /^(your|you|the|a|an|my|our|this|that|account|a\/c|ac|bank|card|credit|debit|sbi|rs|inr|date|dated|ref|upi|txn|transaction|information|info|details|any|further|more|us|customer|contact|call|branch)\b/i;
+  const tidy = (x: string) => x
+    .replace(/^(vpa|upi)\s+/i, '')
+    .replace(/@\S*/, '')
+    .replace(/\s*\b(on|dated?|ref|upi|txn|a\/c|bal|avl|available|via|using|from|towards|for)\b.*/i, '')
+    .replace(/[^A-Za-z0-9 .&'_-]/g, '')
+    .trim();
+  const kw = /\b(at|to|via|towards|for)\s+([A-Za-z0-9][A-Za-z0-9 .&'_@-]{1,40})/gi;
+  let km: RegExpExecArray | null;
+  while ((km = kw.exec(text))) {
+    if (STOP.test(km[2].trim())) { kw.lastIndex = km.index + km[1].length; continue; }
+    const c = tidy(km[2]);
+    if (c.length >= 2) { merchant = c; break; }
   }
   if (!merchant) {
     const m2 = text.match(/(?:from)\s+([A-Za-z0-9][A-Za-z0-9 .&'_-]{1,40})/i);

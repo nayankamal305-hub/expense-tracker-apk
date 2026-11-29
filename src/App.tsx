@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DB, Txn, SplitShare } from './types';
+import { DB, Txn, SplitShare, SplitGroup } from './types';
 import {
   loadDB,
   saveDB,
   postDueRecurring,
   todayStr,
   uid,
+  mainLine,
   fmtINR,
   ruleCategory,
   allCategories,
@@ -18,7 +19,7 @@ import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
-import { pushTxn, dropTxn } from './cloud';
+import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
@@ -171,6 +172,23 @@ export default function App() {
     },
   };
 
+
+  async function doSplit(t0: Txn, g0: SplitGroup) {
+    const t = db.txns.find((x) => x.id === t0.id) || t0;
+    let g = g0; let note = '';
+    if (!g.cloud && g.members.some((m) => phone10(m.phone).length === 10)) {
+      try { const c = await shareGroup(g); g = { ...g, cloud: c }; const gg = g; update((d) => ({ ...d, groups: d.groups.map((x) => (x.id === gg.id ? gg : x)) })); }
+      catch { note = 'Could not put the group online (check internet / Google sign-in). Split saved on this phone.'; }
+    }
+    const mem = g.members.slice(0, 9); const each = Math.round((t.amount / (mem.length + 1)) * 100) / 100;
+    const pub = !!g.cloud || mem.some((m) => phone10(m.phone).length === 10);
+    const nt: Txn = { ...t, splits: mem.map((m) => ({ name: m.name, phone: m.phone, share: each, settled: false, pub })), grp: g.cloud?.gid };
+    update((d) => ({ ...d, txns: d.txns.map((x) => (x.id === t.id ? nt : x)) }));
+    if (g.cloud) { const gg = g; pushTxn({ ...db, groups: db.groups.some((x) => x.id === gg.id) ? db.groups.map((x) => (x.id === gg.id ? gg : x)) : [...db.groups, gg] }, nt); }
+    setDetail(null);
+    if (note) alert(note);
+    if (pub) setTimeout(() => setWaNames(mem.map((m) => m.name)), 250);
+  }
   const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google'), goShared: () => setScreen('shared') };
 
   return (
@@ -221,13 +239,10 @@ export default function App() {
         </div>
       )}
 
-      {detail && <TxnDetail t={detail} db={db} applyGroup={(t, g) => {
-        const mem = g.members.slice(0, 9); const each = Math.round((t.amount / (mem.length + 1)) * 100) / 100; const pub = !!g.cloud;
-        const nt: Txn = { ...t, splits: mem.map((m) => ({ name: m.name, phone: m.phone, share: each, settled: false, pub })), grp: g.cloud?.gid };
-        update((d) => ({ ...d, txns: d.txns.map((x) => (x.id === t.id ? nt : x)) }));
-        if (g.cloud) pushTxn(db, nt);
-        setDetail(null);
-        if (pub) setTimeout(() => setWaNames(mem.map((m) => m.name)), 250);
+      {detail && <TxnDetail t={detail} db={db} setCat={(t, cat) => update((d) => { let n = { ...d, txns: d.txns.map((x) => (x.id === t.id ? { ...x, category: cat } : x)) }; if (t.kind === 'expense') n = learnRule(n, t.merchant, cat); return n; })} applyGroup={doSplit} applyPeople={(t, c) => {
+        const g: SplitGroup = { id: uid(), name: c.map((x) => x.name.split(' ')[0]).slice(0, 3).join(', '), members: c.slice(0, 9) };
+        update((d) => ({ ...d, groups: [...d.groups, g] }));
+        doSplit(t, g);
       }} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
 
       {showReview && <ReviewQueue db={db} update={update} close={() => setShowReview(false)} />}
@@ -448,7 +463,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
                     <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
                   <div className="sub">{r.date} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
-                  <div className="sub" style={{ wordBreak: 'break-word' }}>{r.raw}</div>
+                  <div className="sub" style={{ wordBreak: 'break-word' }}>{mainLine(r.raw)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                     <select className="input" style={{ flex: 1 }} value={cats[r.id] || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>
                       {['Food & Dining', 'Groceries', 'Transport', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (

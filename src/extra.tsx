@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
-import { fmtINR, fmtTime, uid, categoryColor } from './store';
+import { INCOME_CATEGORIES } from './types';
+import { allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf, mainLine } from './store';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
@@ -26,8 +27,11 @@ export function handleBack(): boolean {
 }
 
 /* ---------- Transaction detail with the original SMS / email ---------- */
-export function TxnDetail({ t, db, close, edit, applyGroup }: { applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
+export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat }: { setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[]) => void; applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
   useBack(true, close);
+  const [pick, setPick] = useState(false);
+  const [cat, setCatState] = useState(t.category);
+  const [full, setFull] = useState(false);
   const from = t.origFrom || (t.source === 'sms' ? 'SMS' : t.source === 'email' ? 'Email' : t.source === 'import' ? 'Imported' : t.source === 'recurring' ? 'Recurring' : 'Added by you');
   return (
     <div className="sheet-backdrop" onClick={close}>
@@ -35,11 +39,33 @@ export function TxnDetail({ t, db, close, edit, applyGroup }: { applyGroup?: (t:
         <div className="sheet-title">{t.merchant}</div>
         <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
         <div className="sub" style={{ marginTop: 6 }}>
-          <span className="dotc" style={{ background: categoryColor(db, t.category) }} /> {t.category}
+          <span className="dotc" style={{ background: categoryColor(db, cat) }} /> {cat}
         </div>
+        {setCat && (
+          <div className="card">
+            <div className="card-title">Category</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              {(t.kind === 'income' ? INCOME_CATEGORIES.map((n) => ({ name: n, color: '#86e8b8' })) : allCategories(db)).map((c) => (
+                <button key={c.name} className={cat === c.name ? 'chip seg-on' : 'chip'} style={cat === c.name ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => { setCatState(c.name); setCat(t, c.name); }}>
+                  <span className="dotc" style={{ background: c.color }} /> {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {!(t.splits && t.splits.length) && t.kind === 'expense' && applyGroup && (
+          <div className="card" style={{ borderColor: 'var(--accent)' }}>
+            <div className="card-title">👥 Split this {fmtINR(t.amount)}</div>
+            <div className="sub">One tap splits equally. Friends get a WhatsApp with what they owe.</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+              {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => applyGroup(t, g)}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
+              <button className="chip" onClick={() => setPick(true)}>＋ Pick friends</button>
+            </div>
+          </div>
+        )}
+        {pick && applyPeople && <ContactPicker chosen={[]} max={9} close={() => setPick(false)} onDone={(c) => { setPick(false); if (c.length) applyPeople(t, c); }} />}
         <div className="card">
-          <div className="kv"><span>Date</span><b>{t.date}</b></div>
-          <div className="kv"><span>Time</span><b>{t.time ? fmtTime(t.time) : 'Not recorded'}</b></div>
+          <div className="kv"><span>Date</span><b>{dayLabel(t.date, t.time || timeOf(t.createdAt))}</b></div>
           <div className="kv"><span>Source</span><b>{from}</b></div>
           {t.location && <div className="kv"><span>Location</span><b>{t.location}</b></div>}
           {t.note && <div className="kv"><span>Note</span><b>{t.note}</b></div>}
@@ -50,17 +76,9 @@ export function TxnDetail({ t, db, close, edit, applyGroup }: { applyGroup?: (t:
             {t.splits.map((s, i) => <div key={i} className="kv"><span>{s.name}</span><b>{fmtINR(s.share)} {s.settled ? '✓' : 'pending'} {s.pub ? '📣' : '🔒'}</b></div>)}
           </div>
         )}
-        {!(t.splits && t.splits.length) && t.kind === 'expense' && db.groups.length > 0 && applyGroup && (
-          <div className="card">
-            <div className="card-title">Split equally in one tap</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => applyGroup(t, g)}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
-            </div>
-          </div>
-        )}
         <div className="card">
           <div className="card-title">{t.orig ? `Original ${t.source === 'email' ? 'email' : 'message'}` : 'Original text'}</div>
-          {t.orig ? <div className="orig">{t.orig}</div> : <div className="sub">No original text saved for this entry (added by hand, or imported before v1.4).</div>}
+          {t.orig ? <div><div className="orig">{full ? t.orig : mainLine(t.orig)}</div>{t.orig.replace(/\s+/g, ' ').trim().length > mainLine(t.orig).length && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show full text'}</button>}</div> : <div className="sub">No original text saved for this entry (added by hand, or imported before v1.4).</div>}
         </div>
         <button className="btn-primary" onClick={() => { close(); edit(t); }}>Edit</button>
         <button className="btn-ghost" onClick={close}>Close</button>

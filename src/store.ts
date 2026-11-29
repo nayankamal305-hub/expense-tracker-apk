@@ -275,3 +275,24 @@ export function learnRule(db: DB, merchant: string, category: string): DB {
 export function budgetLimit(b: { monthlyLimit: number; months?: Record<string, number> }, monthKeyStr: string): number {
   return b.months && b.months[monthKeyStr] != null ? b.months[monthKeyStr] : b.monthlyLimit;
 }
+
+/** Newest first by real time: date, then the exact time (or the time it was added). */
+export function cmpNewest(a: Txn, b: Txn): number {
+  const ka = a.date + ' ' + (a.time || timeOf(a.createdAt));
+  const kb = b.date + ' ' + (b.time || timeOf(b.createdAt));
+  return kb.localeCompare(ka) || b.createdAt - a.createdAt;
+}
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Mon 29 Nov · 8:15 PM" */
+export function dayLabel(date: string, time?: string): string {
+  const d = parseDate(date);
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONS[d.getMonth()]}${time ? ' · ' + fmtTime(time) : ''}`;
+}
+/** The one main line of an SMS/email: the sentence that carries the amount, kept short. */
+export function mainLine(orig: string): string {
+  const flat = orig.replace(/\b(rs|inr|no|ref|a\/c)\./gi, '$1').replace(/\s+/g, ' ').trim();
+  const parts = flat.split(/(?<=[.!?])\s+/);
+  const hit = parts.find((s) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(s)) || parts[0] || flat;
+  return hit.length > 140 ? hit.slice(0, 137) + '…' : hit;
+}
