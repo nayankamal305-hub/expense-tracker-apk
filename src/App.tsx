@@ -17,7 +17,7 @@ import {
   toDateStr as todayStrOf,
 } from './store';
 import { guessCategory, shortDesc } from './parse';
-import { isDup } from './dedupe';
+import { payeeKey, isDup, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
@@ -49,6 +49,21 @@ export default function App() {
   const [editing, setEditing] = useState<Txn | null>(null);
   const [showReview, setShowReview] = useState(false);
   const [undo, setUndo] = useState<Txn | null>(null);
+  const [catToast, setCatToast] = useState<{ text: string; revert: () => void } | null>(null);
+  const catTimer = useRef<any>(null);
+  /** One category change applies to every item of the same receiver (saved + Review) and is remembered for future ones. */
+  function changePayeeCat(srcId: string, merchant: string, kind: string, cat: string) {
+    const before = dbRef.current;
+    const r = applyPayeeCategory(before, srcId, merchant, kind, cat, learnRule);
+    const prevRules = before.rules;
+    update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule).db);
+    if (catTimer.current) clearTimeout(catTimer.current);
+    if (r.others > 0) {
+      const changes: CatChange[] = r.changes;
+      setCatToast({ text: `Updated ${r.others} other transaction${r.others === 1 ? '' : 's'} for ${merchant}`, revert: () => { update((d) => undoCategoryChange(d, changes, prevRules)); setCatToast(null); } });
+      catTimer.current = setTimeout(() => setCatToast(null), 7000);
+    } else setCatToast(null);
+  }
   const [detail, setDetail] = useState<Txn | null>(null);
   const [waNames, setWaNames] = useState<string[]>([]);
   const dbRef = useRef(db);
@@ -232,8 +247,16 @@ export default function App() {
           prefill={prefill}
           editing={editing}
           onPublic={(n) => setWaNames(n)}
+          onCat={changePayeeCat}
           close={() => setShowAdd(false)}
         />
+      )}
+
+      {catToast && (
+        <div className="toast">
+          {catToast.text}
+          <button onClick={catToast.revert}>Undo</button>
+        </div>
       )}
 
       {undo && (
@@ -243,20 +266,20 @@ export default function App() {
         </div>
       )}
 
-      {detail && <TxnDetail t={detail} db={db} setCat={(t, cat) => update((d) => { let n = { ...d, txns: d.txns.map((x) => (x.id === t.id ? { ...x, category: cat } : x)) }; if (t.kind === 'expense') n = learnRule(n, t.merchant, cat); return n; })} applyGroup={doSplit} applyPeople={(t, c) => {
+      {detail && <TxnDetail t={detail} db={db} setCat={(t, cat) => changePayeeCat(t.id, t.merchant, t.kind, cat)} applyGroup={doSplit} applyPeople={(t, c) => {
         const g: SplitGroup = { id: uid(), name: c.map((x) => x.name.split(' ')[0]).slice(0, 3).join(', '), members: c.slice(0, 9) };
         update((d) => ({ ...d, groups: [...d.groups, g] }));
         doSplit(t, g);
       }} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
 
-      {showReview && <ReviewQueue db={db} update={update} close={() => setShowReview(false)} />}
+      {showReview && <ReviewQueue db={db} update={update} onCat={changePayeeCat} close={() => setShowReview(false)} />}
     </div>
   );
 }
 
 /* ---------- Add / edit transaction ---------- */
 
-function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
+function AddSheet({ db, update, prefill, editing, close, onPublic, onCat }: { onCat?: (id: string, merchant: string, kind: string, cat: string) => void; onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
   const [kind, setKind] = useState<'expense' | 'income'>(editing?.kind || prefill?.kind || 'expense');
   const [amount, setAmount] = useState(editing ? String(editing.amount) : prefill?.amount ? String(prefill.amount) : '');
   const [merchant, setMerchant] = useState(editing?.merchant || prefill?.merchant || '');
@@ -343,6 +366,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
       return next;
     });
     if (splits.length > 0 && grp) pushTxn(db, txn);
+    if (editing && merchant.trim() && category !== editing.category) setTimeout(() => onCat?.(editing.id, merchant.trim(), kind, category), 60);
     close();
     const pubNames = splits.filter((s) => s.pub && !s.settled && s.share > 0).map((s) => s.name);
     if (pubNames.length) setTimeout(() => onPublic?.(pubNames), 250);
@@ -395,7 +419,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic }: { onPublic?
 
 /* ---------- Review queue ---------- */
 
-function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => DB) => void; close: () => void }) {
+function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: DB) => DB) => void; close: () => void; onCat: (id: string, merchant: string, kind: string, cat: string) => void }) {
   useBack(true, close);
   const [cats, setCats] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState('');
@@ -469,7 +493,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>
+                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => { setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
                       {['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}

@@ -93,3 +93,37 @@ export function dedupeList<T extends DupItem & { id: string; category?: string }
   const ids = new Set(keep.map((k) => k.id));
   return { items: keep.length === items.length ? items : items.filter((x) => ids.has(x.id)).map((x) => keep.find((k) => k.id === x.id)!), removed };
 }
+
+/** Normalised payee key for "same receiver" matching; '' when the payee is too generic to match on. */
+export function payeeKey(m: string): string {
+  if (!m || GENERIC.test(m.trim())) return '';
+  const k = normPayee(m);
+  return k.length >= 3 ? k : '';
+}
+function samePayee(a: string, b: string): boolean {
+  const x = payeeKey(a), y = payeeKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const s = x.length <= y.length ? x : y, l = x.length <= y.length ? y : x;
+  return s.length >= 5 && l.startsWith(s); // "swiggy" vs "swiggyinstamart" no longer an issue: only a prefix of the same brand word
+}
+
+export interface CatChange { list: 'txns' | 'review'; id: string; prev: string }
+/** Set the category of one item AND of every other saved / Review item of the same receiver (same kind). Returns what changed so it can be undone. */
+export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, srcId: string, merchant: string, kind: string, category: string, learn: (d: D, m: string, c: string) => D): { db: D; changes: CatChange[]; others: number } {
+  const changes: CatChange[] = [];
+  const hit = (t: any) => t.id === srcId || (t.kind === kind && samePayee(t.merchant, merchant));
+  const mapList = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
+    if (!hit(t) || t.category === category) return t;
+    changes.push({ list, id: t.id, prev: t.category });
+    return { ...t, category };
+  });
+  let out: D = { ...db, txns: mapList('txns'), review: mapList('review') };
+  if (kind === 'expense') out = learn(out, merchant, category); // future items of this receiver
+  return { db: out, changes, others: changes.filter((c) => c.id !== srcId).length };
+}
+export function undoCategoryChange<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, changes: CatChange[], rules: any[]): D {
+  const m = new Map(changes.map((c) => [c.list + c.id, c.prev]));
+  const fix = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => (m.has(list + t.id) ? { ...t, category: m.get(list + t.id) } : t));
+  return { ...db, txns: fix('txns'), review: fix('review'), rules };
+}

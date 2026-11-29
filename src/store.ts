@@ -67,7 +67,7 @@ export function emptyDB(): DB {
 }
 
 import { reparseSaved } from './parse';
-import { dedupeList, isDup } from './dedupe';
+import { dedupeList, isDup, payeeKey } from './dedupe';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
@@ -129,7 +129,7 @@ export function isIncomeCategory(name: string): boolean {
 export function ruleCategory(db: DB, merchant: string): string | null {
   const m = merchant.toLowerCase();
   for (const r of db.rules) {
-    if (r.merchant && m.includes(r.merchant.toLowerCase())) return r.category;
+    if (r.merchant && (m.includes(r.merchant.toLowerCase()) || (payeeKey(r.merchant) && payeeKey(r.merchant) === payeeKey(merchant)))) return r.category;
   }
   return null;
 }
