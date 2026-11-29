@@ -663,7 +663,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Daily backup to Google Drive', screen: 'backup' },
-    { label: '🔐 Google account', sub: db.googleEmail ? `Signed in: ${db.googleEmail}` : 'Sign in to enable Gmail sync & Drive backup', screen: 'google' },
+    { label: '🔐 Google account', sub: 'Gmail auto-read needs no sign-in or API key', screen: 'google' },
   ];
   return (
     <div className="screen">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DB, Txn, SplitShare } from './types';
 import {
   loadDB,
@@ -12,6 +12,7 @@ import {
   categoryColor,
 } from './store';
 import { guessCategory } from './parse';
+import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
   SmsScreen,
@@ -36,6 +37,8 @@ export default function App() {
   const [prefill, setPrefill] = useState<Partial<Txn> | undefined>(undefined);
   const [editing, setEditing] = useState<Txn | null>(null);
   const [showReview, setShowReview] = useState(false);
+  const dbRef = useRef(db);
+  dbRef.current = db;
 
   // Daily auto-backup trigger: when the app opens and a day has passed since the last backup,
   // remind on the Backup screen (true background sync comes in the final build).
@@ -44,6 +47,32 @@ export default function App() {
   }, [db]);
 
   const update = (fn: (db: DB) => DB) => setDb((prev) => fn(prev));
+
+  // Automatic sync: on open, when the app comes back to the front, and every 20 s while open.
+  useEffect(() => {
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await autoSync(dbRef.current);
+        if (r.items.length > 0) {
+          setDb((d) => ({
+            ...d,
+            review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw)), ...d.review],
+            lastSync: new Date().toISOString(),
+            lastSyncResult: `Auto-sync found ${r.items.length} new transaction(s)`,
+          }));
+        }
+      } catch { /* ignore */ }
+      busy = false;
+    };
+    run();
+    const t = setInterval(run, 20000);
+    const vis = () => { if (document.visibilityState === 'visible') run(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+  }, []);
 
   const ctx: Ctx = {
     db,

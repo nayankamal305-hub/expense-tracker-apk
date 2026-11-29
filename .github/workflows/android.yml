@@ -52,7 +52,13 @@ jobs:
         with:
           gradle-version: 8.14.3
 
-      - name: Build debug APK
+      - name: Restore stable signing key
+        run: |
+          echo "${{ secrets.EXPENSE_KS_B64 }}" | base64 -d > "$RUNNER_TEMP/expense.jks"
+          echo "KS_FILE=$RUNNER_TEMP/expense.jks" >> "$GITHUB_ENV"
+          echo "KS_PASS=${{ secrets.EXPENSE_KS_PASS }}" >> "$GITHUB_ENV"
+
+      - name: Build debug APK (signed with the stable key)
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
@@ -65,6 +71,6 @@ jobs:
       - name: Publish test release with APK
         run: |
           TAG="test-build-${{ github.run_number }}"
-          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk --title "Test build ${{ github.run_number }}" --notes "Test APK (debug) built by GitHub Actions from commit ${{ github.sha }}. Install on device to check; this is a test build, not the final APK."
+          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

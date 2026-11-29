@@ -26,7 +26,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (!isMoney) return null;
 
   // Amount: Rs. 1,234.56 / INR 1234 / Rs 1234
-  const amtMatch = text.match(/(?:rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const amtMatch = text.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);
   if (!amtMatch) return null;
   const amount = parseFloat(amtMatch[1].replace(/,/g, ''));
   if (!amount || amount <= 0) return null;
@@ -89,8 +89,8 @@ export function looksLikeBankSMS(body: string, sender: string): boolean {
   const s = sender.toLowerCase();
   const b = body.toLowerCase();
   if (BANK_HINTS.some((h) => s.includes(h))) return true;
-  if (/^[a-z]{2}-[a-z]+$/.test(s) && /rs\.?|inr|debited|credited/.test(b)) return true;
-  return /debited|credited/.test(b) && /rs\.?|inr/.test(b);
+  if (/^[a-z]{2}-[a-z]+$/.test(s) && /rs\.?|inr|₹|debited|credited/.test(b)) return true;
+  return /debited|credited/.test(b) && /rs\.?|inr|₹/.test(b);
 }
 
 export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[]): ReviewItem {

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
-import { syncGmail, backupToDrive, restoreFromDrive, signInWithGoogle, signOutGoogle, getStoredEmail, GOOGLE_SETUP_STEPS } from './google';
+import { syncGmail, backupToDrive, restoreFromDrive  } from './google';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
@@ -46,33 +47,29 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
     setText('');
   }
 
+  const [perm, setPerm] = useState('...');
+  const [notif, setNotif] = useState(false);
+  useEffect(() => { smsPermission().then(setPerm); notifAccess().then(setNotif); }, []);
+
+  async function grant() {
+    const r = await askSmsPermission();
+    setPerm(r);
+    if (r !== 'granted') setMsg('SMS permission is blocked. On Android 13+ a sideloaded app is "restricted": open App settings below, tap the three dots (top right) and choose "Allow restricted settings", then come back and tap Allow SMS again.');
+    else readInbox();
+  }
+
   async function readInbox() {
     setBusy(true);
     setMsg('');
     try {
-      const { MessageReader } = await import('@solimanware/capacitor-sms-reader');
-      const perm = await MessageReader.checkPermissions();
-      if (perm.messages !== 'granted') {
-        const req = await MessageReader.requestPermissions();
-        if (req.messages !== 'granted') { setMsg('SMS permission was not granted. Allow "SMS" permission for this app in Android Settings, then try again.'); setBusy(false); return; }
-      }
-      const thirtyDaysAgo = Date.now() - 30 * 86400000;
-      const res = await MessageReader.getMessages({ minDate: thirtyDaysAgo, limit: 200 });
-      let added = 0;
-      let skipped = 0;
-      const fresh = { ...db, review: [...db.review] };
-      for (const m of res.messages || []) {
-        if (!looksLikeBankSMS(m.body, m.sender)) { skipped++; continue; }
-        const p = parseBankSMS(m.body);
-        if (!p) { skipped++; continue; }
-        if (fresh.review.some((r) => r.raw === p.raw) || fresh.txns.some((t) => t.date === p.date && Math.abs(t.amount - p.amount) < 0.01 && t.merchant.toLowerCase() === p.merchant.toLowerCase())) { skipped++; continue; }
-        fresh.review.unshift(toReviewItem(p, 'sms', fresh.txns));
-        added++;
-      }
-      ctx.update(() => fresh);
-      setMsg(`Read ${res.messages?.length || 0} SMS from the last 30 days — ${added} bank transactions added to Review${skipped ? `, ${skipped} skipped (not bank SMS / already added)` : ''}. Confirm them from the Review banner on Home.`);
+      const r = await autoSync(db, true);
+      if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review] }));
+      setPerm(r.permission);
+      setMsg(r.permission !== 'granted'
+        ? 'SMS permission is not granted yet. Tap "Allow SMS access" first.'
+        : `Scanned ${r.scanned} messages from the last 30 days: ${r.items.length} new bank transactions added to Review.${r.error ? ' (' + r.error + ')' : ''}`);
     } catch (e: any) {
-      setMsg(`Inbox reading failed: ${e?.message || e}. You can still paste an SMS above — that always works.`);
+      setMsg(`Inbox reading failed: ${e?.message || e}. You can still paste an SMS below.`);
     }
     setBusy(false);
   }
@@ -81,7 +78,10 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
     <ScreenShell title="Add from bank SMS" back={ctx.back}>
       <div className="card">
         <div className="card-title">📱 Read from phone inbox (real SMS)</div>
-        <div className="sub">Reads bank SMS from your inbox on this phone, parses amount + shop, and puts them in Review — nothing enters the ledger until you confirm it.</div>
+        <div className="sub">Automatic: new bank SMS are picked up as they arrive (even with the app closed) and put in Review. Nothing enters the ledger until you confirm it.</div>
+        <div className="sub" style={{ marginTop: 6 }}>SMS permission: <b>{perm}</b></div>
+        {perm !== 'granted' && <button className="btn-primary" style={{ marginTop: 10 }} onClick={grant}>Allow SMS access</button>}
+        {perm !== 'granted' && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => SmsInbox.openAppSettings()}>Open App settings (for "Allow restricted settings")</button>}
         <button className="btn-primary" style={{ marginTop: 10 }} onClick={readInbox} disabled={busy}>
           {busy ? 'Reading inbox…' : 'Read bank SMS from inbox'}
         </button>
@@ -103,6 +103,17 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [newSender, setNewSender] = useState('');
+  const [nAccess, setNAccess] = useState(false);
+  useEffect(() => { notifAccess().then(setNAccess); }, []);
+
+  async function checkNow() {
+    setBusy(true);
+    const r = await autoSync(db);
+    if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Found ${r.items.length} new` }));
+    setNAccess(r.notif);
+    setMsg(`Checked: ${r.items.length} new transactions added to Review.`);
+    setBusy(false);
+  }
 
   async function syncNow() {
     setBusy(true);
@@ -128,9 +139,14 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
     <ScreenShell title="Email auto-sync" back={ctx.back}>
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Signed in: {db.googleEmail || 'No — sign in first (More → Google account)'}</div>
+        <div className="sub">Bank emails are read straight from the Gmail app on this phone. No Google sign-in, no API key, no setup in Google Cloud.</div>
+        <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
+        {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
+        {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
+        {!nAccess && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => SmsInbox.openAppSettings()}>Open App settings</button>}
+        <div className="sub" style={{ marginTop: 6 }}>Works for new bank emails and UPI app alerts from now on (Gmail must show notifications for your account).</div>
         <div className="sub">{db.lastSyncResult ? `Last sync: ${db.lastSyncResult}` : 'Never synced yet.'}</div>
-        <button className="btn-primary" style={{ marginTop: 10 }} onClick={syncNow} disabled={busy}>{busy ? 'Syncing…' : 'Sync now'}</button>
+        <button className="btn-primary" style={{ marginTop: 10 }} onClick={checkNow} disabled={busy}>{busy ? 'Checking…' : 'Check now'}</button>
       </div>
       <div className="card">
         <div className="card-title">Tracked email senders</div>
@@ -479,63 +495,13 @@ export function AccountsScreen({ ctx }: { ctx: MoreCtx }) {
 /* ---------- Google ---------- */
 
 export function GoogleScreen({ ctx }: { ctx: MoreCtx }) {
-  const { db } = ctx;
-  const [clientId, setClientId] = useState(db.googleClientId || '');
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [email, setEmail] = useState<string | null>(null);
-
-  async function signIn() {
-    setBusy(true);
-    setMsg('');
-    try {
-      if (!clientId.trim()) { setMsg('Paste the Web OAuth client ID first (step 4 below). Without it, Google cannot verify this app.'); setBusy(false); return; }
-      const res = await signInWithGoogle(clientId.trim());
-      ctx.update((d) => ({ ...d, googleEmail: res.email, googleClientId: clientId.trim() }));
-      setEmail(res.email);
-      setMsg(`Signed in as ${res.email}. Gmail sync and Drive backup are now available.`);
-    } catch (e: any) {
-      const m = String(e?.message || e);
-      if (m === 'NO_CLIENT_ID') setMsg('No client ID saved. Paste the Web OAuth client ID first.');
-      else if (m.includes('PROVIDER_CONFIGURATION_ERROR') || m.includes('NO_CREDENTIAL_AVAILABLE')) setMsg('Google could not verify this app — the Android OAuth client or its SHA-1 fingerprint is missing/wrong in Google Cloud Console. Check steps 4–5 below, then try again.');
-      else setMsg(`Sign-in failed: ${m}`);
-    }
-    setBusy(false);
-  }
-
-  async function signOut() {
-    await signOutGoogle();
-    ctx.update((d) => ({ ...d, googleEmail: null }));
-    setEmail(null);
-    setMsg('Signed out. Gmail sync and Drive backup are off until you sign in again.');
-  }
-
   return (
     <ScreenShell title="Google account" back={ctx.back}>
       <div className="card">
-        <div className="card-title">Login — Google only (free)</div>
-        <div className="sub">This app logs in with your Google account only. No phone-number login — OTP SMS would cost the app owner money for every login, while Google Sign-In is 100% free.</div>
-        <div className="sub" style={{ marginTop: 8 }}>Status: <b>{db.googleEmail || email || 'Not signed in'}</b></div>
-        {db.googleEmail || email ? (
-          <button className="btn-primary" style={{ marginTop: 10 }} onClick={signOut}>Sign out</button>
-        ) : (
-          <>
-            <input className="input" style={{ marginTop: 10 }} placeholder="Web OAuth client ID (…apps.googleusercontent.com)" value={clientId} onChange={(e) => setClientId(e.target.value)} />
-            <button className="btn-small" onClick={() => { ctx.update((d) => ({ ...d, googleClientId: clientId.trim() })); setMsg('Client ID saved on this phone.'); }}>Save client ID</button>
-            <button className="btn-primary" style={{ marginTop: 8 }} onClick={signIn} disabled={busy}>{busy ? 'Signing in…' : 'Sign in with Google'}</button>
-          </>
-        )}
+        <div className="card-title">No Google setup needed</div>
+        <div className="sub">Your Gmail account is already on this phone. This app reads new bank emails from the Gmail app's notifications, so there is no sign-in, no client ID and no API key.</div>
+        <div className="sub" style={{ marginTop: 8 }}>Turn it on in More → Email auto-sync (notification access), and SMS in More → Add from bank SMS.</div>
       </div>
-      <div className="card">
-        <div className="card-title">One-time setup (free, ~10 min)</div>
-        {GOOGLE_SETUP_STEPS.map((s) => (
-          <div key={s} className="sub" style={{ marginBottom: 6 }}>{s}</div>
-        ))}
-        <div className="sub" style={{ marginTop: 8 }}>
-          Android client details for step 5: package name <b>com.aryavarta.expensetracker</b>. The debug keystore SHA-1 for this test APK is printed in the build report that came with the APK file — add it in Cloud Console, then sign in here.
-        </div>
-      </div>
-      {msg && <div className="notice">{msg}</div>}
     </ScreenShell>
   );
 }
