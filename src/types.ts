@@ -124,6 +124,7 @@ export interface DB {
   googleClientId: string;
   autoBackup: boolean; // daily backup to Google Drive
   backupTime: string; // HH:MM
+  seen?: string[]; // fingerprints of every SMS / email payment ever read: nothing is added twice, even after confirm, delete, edit or restore
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
   trackers: Tracker[];

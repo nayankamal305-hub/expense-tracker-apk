@@ -1,12 +1,20 @@
-import React from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
 import '@fontsource-variable/inter';
 import './styles.css';
 import './theme';
+import { getProfile, Profile } from './auth';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+const App = lazy(() => import('./App'));
+const Login = lazy(() => import('./Login'));
+const Splash = () => <div className="splash"><div className="splash-logo">💸</div><div className="splash-dots"><i /><i /><i /></div></div>;
+
+function Boot() {
+  const [p, setP] = useState<Profile | null>(getProfile());
+  return (
+    <Suspense fallback={<Splash />}>
+      {p ? <App key={p.email} /> : <Login done={setP} />}
+    </Suspense>
+  );
+}
+ReactDOM.createRoot(document.getElementById('root')!).render(<Boot />);

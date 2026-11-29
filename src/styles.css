@@ -233,3 +233,9 @@ html[data-theme="light"] .card.hero { background: linear-gradient(135deg, var(--
 .tag { border-radius: 8px; }
 .toast { bottom: 110px; border-radius: 18px; }
 .cal-day { border-radius: 10px; }
+.splash{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--bg,#13161b);gap:18px}
+.splash-logo{font-size:56px;animation:splashpop .7s ease-out both}
+.splash-dots{display:flex;gap:8px}.splash-dots i{width:8px;height:8px;border-radius:50%;background:#7c8cff;animation:splashdot 1s infinite ease-in-out both}
+.splash-dots i:nth-child(2){animation-delay:.15s}.splash-dots i:nth-child(3){animation-delay:.3s}
+@keyframes splashpop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes splashdot{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1.2)}}

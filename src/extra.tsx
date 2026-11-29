@@ -6,7 +6,7 @@ import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColo
 import { shortDesc } from './parse';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
-import { isDup } from './dedupe';
+import { isDup, ingestFields, mergeBackup } from './dedupe';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
@@ -363,7 +363,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
       if (r.error) { notes.push(`${a}: ${r.error}`); continue; }
       if (r.upgrades.length) ctx.update((d) => applyUpgrades(d, r.upgrades));
       total += r.found; notes.push(`${a}: read ${r.read}, ${r.found} new`);
-      if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
+      if (r.items.length) ctx.update((d) => ({ ...d, ...ingestFields(d, r.items), lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
     }
     setMsg(`${total} new transactions in Review.\n${notes.join('\n')}`);
   }
@@ -384,8 +384,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
               <button className="btn-small" disabled={busy} onClick={() => run(async () => {
                 const r = await restoreFromDrive();
                 if (!r) { setMsg('No backup found in this account yet.'); return; }
-                if (!confirm(`Restore? This REPLACES current data (${db.txns.length}) with the backup (${r.txns.length}).`)) return;
-                ctx.update(() => ({ ...r, googleClientId: db.googleClientId, gmailAccounts: r.gmailAccounts || [], groups: r.groups || [] })); setMsg(`Restored ${r.txns.length} transactions.`);
+                ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); setMsg(`Merged the backup: ${r.txns.length} transactions in it. Existing ones are not added again.`);
               })}>⬇ Restore</button>
               <button className="btn-small" onClick={() => run(async () => { await logoutGoogle(); })}>Log out</button>
             </div>
@@ -394,7 +393,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
           <button className="btn-primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const e = await loginWithGoogle();
             let note = '';
             if (db.txns.length === 0) {
-              try { const r = await restoreFromDrive(); if (r) { ctx.update(() => ({ ...r, googleClientId: db.googleClientId, gmailAccounts: r.gmailAccounts || [], groups: r.groups || [] })); note = ` Restored ${r.txns.length} transactions from your Google backup.`; } } catch { /* no backup yet */ }
+              try { const r = await restoreFromDrive(); if (r) { ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); note = ` Restored ${r.txns.length} transactions from your Google backup.`; } } catch { /* no backup yet */ }
             }
             setMsg(`Signed in as ${e}. It also reads this account's bank emails.${note}`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
         )}
@@ -450,7 +449,7 @@ export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) =>
         const r = await syncGmailAccount(db, a, 7);
         if (r.error) errs.push(`${a}: ${r.error === 'SIGN_IN_NEEDED' ? 'sign in again' : r.error}`);
         if (r.upgrades.length) update((d) => applyUpgrades(d, r.upgrades));
-        if (r.items.length) update((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
+        if (r.items.length) update((d) => ({ ...d, ...ingestFields(d, r.items), lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
         found += r.found; done += r.upgrades.length;
       }
       if (accts.length) setMsg(errs.length ? `Problem: ${errs.join('; ')}` : `Done: ${found} new in Review, ${done} existing items completed with full details.`);

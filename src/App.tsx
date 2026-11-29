@@ -17,7 +17,7 @@ import {
   toDateStr as todayStrOf,
 } from './store';
 import { guessCategory, shortDesc } from './parse';
-import { payeeKey, isDup, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
+import { payeeKey, isDup, ingestFields, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
@@ -136,7 +136,7 @@ export default function App() {
           if ((await tokenState(acc)) !== 'ok') { await noteMailStatus({ email: acc, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: open Email auto-sync and tap Sign in again' }); continue; }
           const r = await syncGmailAccount(dbRef.current, acc);
           if (r.upgrades.length) setDb((d) => applyUpgrades(d, r.upgrades));
-          if (r.items.length) setDb((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
+          if (r.items.length) setDb((d) => ({ ...d, ...ingestFields(d, r.items), lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
         }
       } catch (e: any) { await noteMailStatus({ email: 'Gmail', read: 0, found: 0, completed: 0, error: String(e?.message || e).slice(0, 140) }); }
       busy = false;
@@ -161,7 +161,7 @@ export default function App() {
         if (r.items.length > 0) {
           setDb((d) => ({
             ...d,
-            review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw || isDup(x, i)) && !d.txns.some((x) => isDup(x, i))), ...d.review],
+            ...ingestFields(d, r.items),
             lastSync: new Date().toISOString(),
             lastSyncResult: `Auto-sync found ${r.items.length} new transaction(s)`,
           }));
@@ -169,11 +169,11 @@ export default function App() {
       } catch { /* ignore */ }
       busy = false;
     };
-    run();
+    const first = setTimeout(run, 1800); // after the first paint
     const t = setInterval(run, 20000);
     const vis = () => { if (document.visibilityState === 'visible') run(); };
     document.addEventListener('visibilitychange', vis);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
   }, []);
 
   const ctx: Ctx = {

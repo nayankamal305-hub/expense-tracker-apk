@@ -3,7 +3,7 @@ import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
-import { isDup, richness } from './dedupe';
+import { isDup, richness, fingerprints } from './dedupe';
 import { looksLikeAlert, noteMailStatus, receivedDate } from './google';
 import type { GmailUpgrade } from './google';
 
@@ -65,6 +65,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
   const items: ReviewItem[] = [];
   const upgrades: GmailUpgrade[] = [];
+  const seenSet = new Set(db.seen || []);
   for (const m of msgs) {
     const isShare = m.source.startsWith('share:');
     const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:') || isShare;
@@ -91,6 +92,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
         continue;
       }
     }
+    if (!isShare && fingerprints(it as any).some((f) => seenSet.has(f))) { if (!(known as any[]).some((k) => isDup(k, it as any))) continue; }
     const dupOf: any = (known as any[]).find((k) => k.raw === it.raw || isDup(k, it as any));
     if (dupOf) {
       // same payment already known (SMS + email + notification + re-read): keep one, but let a fuller description replace a poorer one

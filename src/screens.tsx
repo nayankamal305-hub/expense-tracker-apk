@@ -30,6 +30,7 @@ import {
 } from './store';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { getProfile, setProfile, firstName, signOutLocal } from './auth';
 
 export interface Ctx {
   db: DB;
@@ -151,7 +152,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
 
   return (
     <div className="screen">
-      <div className="greet">Hi Kamal 👋</div>
+      <div className="greet">Hi {firstName(getProfile()?.name || '')} 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
 
       <div className="card hero">
@@ -712,12 +713,32 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
           <span>›</span>
         </button>
       ))}
+      <ProfileCard />
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.5 (build 18). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.6 (build 19). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
+    </div>
+  );
+}
+
+function ProfileCard() {
+  const p = getProfile();
+  const [name, setName] = useState(p?.name || '');
+  const [saved, setSaved] = useState(false);
+  if (!p) return null;
+  return (
+    <div className="card">
+      <div className="card-title">Your account</div>
+      <div className="sub">Signed in as {p.email} ({p.method === 'google' ? 'Google' : 'email'}). The greeting uses your name.</div>
+      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+        <input className="input" style={{ flex: 1, margin: 0 }} value={name} onChange={(e) => { setName(e.target.value); setSaved(false); }} placeholder="Your name" />
+        <button className="btn-small" disabled={!name.trim() || name.trim() === p.name} onClick={() => { setProfile({ ...p, name: name.trim() }); setSaved(true); }}>Save</button>
+      </div>
+      {saved && <div className="sub" style={{ marginTop: 4 }}>Saved. You will see "Hi {firstName(name)}" on Home.</div>}
+      <button className="btn-small" style={{ marginTop: 8 }} onClick={() => { if (confirm('Sign out? Your data stays on this phone. You will sign in again when you open the app.')) { signOutLocal(); location.reload(); } }}>Sign out</button>
     </div>
   );
 }

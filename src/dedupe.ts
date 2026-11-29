@@ -131,3 +131,49 @@ export function undoCategoryChange<D extends { txns: any[]; review: any[]; rules
   const fix = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => (m.has(list + t.id) ? { ...t, category: m.get(list + t.id) } : t));
   return { ...db, txns: fix('txns'), review: fix('review'), rules };
 }
+
+/* ---------- permanent "already seen" memory (data layer) ---------- */
+const hash = (x: string) => { let h = 5381; for (let i = 0; i < x.length; i++) h = ((h * 33) ^ x.charCodeAt(i)) >>> 0; return h.toString(36); };
+/** Stable fingerprints of one payment: reference numbers, the exact message text, and amount + kind + date + time. */
+export function fingerprints(t: DupItem): string[] {
+  const out: string[] = [];
+  for (const r of refsOf(t)) out.push('r:' + r + ':' + t.amount.toFixed(2));
+  const txt = (t.raw || t.orig || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (txt.length > 20 && (t.source === 'sms' || t.source === 'email')) out.push('t:' + hash(txt.slice(0, 300)));
+  if (t.time && (t.source === 'sms' || t.source === 'email')) out.push(`a:${t.amount.toFixed(2)}|${t.kind}|${t.date}|${t.time.slice(0, 5)}`);
+  return out;
+}
+export function markSeen(seen: string[] | undefined, items: DupItem[]): string[] {
+  const set = new Set(seen || []);
+  for (const i of items) for (const f of fingerprints(i)) set.add(f);
+  const arr = [...set];
+  return arr.length > 8000 ? arr.slice(arr.length - 8000) : arr;
+}
+/** Items that are genuinely new: not seen before, not a duplicate of anything saved / in Review / earlier in the batch. */
+export function freshItems<D extends { txns: any[]; review: any[]; seen?: string[] }>(d: D, items: any[]): any[] {
+  const seen = new Set(d.seen || []);
+  const out: any[] = [];
+  for (const i of items) {
+    if (fingerprints(i).some((f) => seen.has(f))) continue;
+    if (d.review.some((x) => x.id === i.id || x.raw === i.raw) ) continue;
+    if (d.txns.some((x) => isDup(x, i)) || d.review.some((x) => isDup(x, i)) || out.some((x) => isDup(x, i))) continue;
+    out.push(i);
+  }
+  return out;
+}
+/** Use inside update(): adds only new items to Review and remembers them forever. */
+export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[] }>(d: D, items: any[]): { review: any[]; seen: string[] } {
+  const f = freshItems(d, items);
+  return { review: [...f, ...d.review], seen: markSeen(d.seen, f) };
+}
+/** Restore = merge: by transaction id, then by payment identity. Never appends the same payment again. */
+export function mergeBackup<D extends { txns: any[]; review: any[]; seen?: string[]; gmailAccounts?: string[] }>(cur: D, back: D): D {
+  const byId = new Map<string, any>();
+  for (const t of [...(back.txns || []), ...(cur.txns || [])]) byId.set(t.id, t);
+  const txns = dedupeList([...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))).items;
+  const seen = markSeen([...(cur.seen || []), ...(back.seen || [])], txns);
+  const rv = new Map<string, any>();
+  for (const t of [...(back.review || []), ...(cur.review || [])]) rv.set(t.id, t);
+  const review = dedupeList([...rv.values()]).items.filter((x) => !txns.some((t) => isDup(t, x)));
+  return { ...back, txns, review, seen: markSeen(seen, review), gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])] };
+}

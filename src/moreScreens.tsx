@@ -4,7 +4,7 @@ import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
 import { applyUpgrades } from './google';
 import { MailStatusCard } from './extra';
-import { isDup } from './dedupe';
+import { isDup, mergeBackup } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -125,7 +125,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <MailStatusCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.5 (build 18).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.6 (build 19).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -170,7 +170,7 @@ export function ImportScreen({ ctx }: { ctx: MoreCtx }) {
       if (/\.csv$/i.test(f.name) || f.type.includes('csv')) {
         parsed = parseCSVFile(await f.text());
       } else if (/\.xlsx?$/i.test(f.name)) {
-        parsed = parseExcelFile(await f.arrayBuffer());
+        parsed = await parseExcelFile(await f.arrayBuffer());
       } else if (/\.pdf$/i.test(f.name)) {
         const pdfjs: any = await import('pdfjs-dist');
         const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
@@ -246,11 +246,11 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
     try {
       const json = JSON.parse(await f.text());
       if (!json || json.v !== 1 || !Array.isArray(json.txns)) { setMsg('That file is not an Expense Tracker backup.'); return; }
-      if (!confirm(`Restore backup from file? This REPLACES all current data with the file's ${json.txns.length} transactions.`)) return;
-      const merged = { ...json, googleClientId: db.googleClientId };
+      if (!confirm(`Merge the backup file (${json.txns.length} transactions) into the app? Transactions already here are not added again.`)) return;
+      const merged = { ...mergeBackup(db, { ...json, groups: json.groups || [] }), googleClientId: db.googleClientId } as any;
       saveDB(merged);
       ctx.update(() => merged);
-      setMsg(`Restored ${json.txns.length} transactions from file.`);
+      setMsg(`Merged the backup file. Nothing was added twice.`);
     } catch {
       setMsg('Could not read that backup file.');
     }

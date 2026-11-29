@@ -1,5 +1,4 @@
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
 import { ReviewItem, Txn } from './types';
 import { uid, todayStr, cleanText } from './store';
 
@@ -323,7 +322,8 @@ export function normaliseDate(s: string): string | null {
 }
 
 /** Parse an Excel file (first sheet) into transactions. */
-export function parseExcelFile(buf: ArrayBuffer): ParsedTxn[] {
+export async function parseExcelFile(buf: ArrayBuffer): Promise<ParsedTxn[]> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.read(buf, { type: 'array' });
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });

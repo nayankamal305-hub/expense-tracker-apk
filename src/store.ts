@@ -67,7 +67,7 @@ export function emptyDB(): DB {
 }
 
 import { reparseSaved } from './parse';
-import { dedupeList, isDup, payeeKey } from './dedupe';
+import { dedupeList, isDup, payeeKey, markSeen } from './dedupe';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
@@ -94,6 +94,12 @@ export function loadDB(): DB {
       const r = dedupeList(out.review);
       out.review = r.items.filter((x) => !out.txns.some((t) => (t.source === 'sms' || t.source === 'email') && isDup(t, x)));
       localStorage.setItem('dedupe_v191', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
+    if (!localStorage.getItem('seen_v195')) {
+      out.txns = dedupeList(out.txns).items;
+      out.seen = markSeen(out.seen, [...out.txns, ...out.review]);
+      localStorage.setItem('seen_v195', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
     return out;
