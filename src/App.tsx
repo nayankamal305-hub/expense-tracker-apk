@@ -37,6 +37,7 @@ export default function App() {
   const [prefill, setPrefill] = useState<Partial<Txn> | undefined>(undefined);
   const [editing, setEditing] = useState<Txn | null>(null);
   const [showReview, setShowReview] = useState(false);
+  const [undo, setUndo] = useState<Txn | null>(null);
   const dbRef = useRef(db);
   dbRef.current = db;
 
@@ -85,8 +86,11 @@ export default function App() {
     },
     editTxn: (t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); },
     deleteTxn: (id) => {
-      if (!confirm('Delete this transaction?')) return;
+      const gone = db.txns.find((t) => t.id === id);
+      if (!gone) return;
       update((d) => ({ ...d, txns: d.txns.filter((t) => t.id !== id) }));
+      setUndo(gone);
+      setTimeout(() => setUndo((u) => (u && u.id === id ? null : u)), 6000);
     },
   };
 
@@ -125,6 +129,13 @@ export default function App() {
           editing={editing}
           close={() => setShowAdd(false)}
         />
+      )}
+
+      {undo && (
+        <div className="toast">
+          Deleted {undo.merchant}
+          <button onClick={() => { update((d) => ({ ...d, txns: [undo, ...d.txns] })); setUndo(null); }}>Undo</button>
+        </div>
       )}
 
       {showReview && <ReviewQueue db={db} update={update} close={() => setShowReview(false)} />}
@@ -320,25 +331,27 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
   }
 
   function confirmAll() {
-    const txns: Txn[] = db.review.map((item) => ({
+    const fresh = db.review.filter((i) => !i.duplicate);
+    const dupes = db.review.length - fresh.length;
+    const txns: Txn[] = fresh.map((item) => ({
       id: uid(),
       kind: item.kind,
       amount: item.amount,
       merchant: item.merchant,
-      category: cats[item.id] || item.category,
+      category: cats[item.id] || ruleCategory(db, item.merchant) || item.category,
       date: item.date,
       source: item.source,
       createdAt: Date.now(),
     }));
     update((d) => ({ ...d, txns: [...txns, ...d.txns], review: [] }));
-    setMsg(`Confirmed ${txns.length} transactions into the ledger.`);
+    setMsg(`Confirmed ${txns.length} transactions into the ledger.${dupes ? ` Skipped ${dupes} possible duplicates.` : ''}`);
   }
 
   return (
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-title">Review queue ({db.review.length})</div>
-        <div className="sub">Nothing enters your ledger until you confirm it here. Duplicates are flagged.</div>
+        <div className="sub">Nothing enters your ledger until you confirm it here. Duplicates are flagged and skipped by Confirm all.{db.review.length > 60 ? ` Showing the first 60 of ${db.review.length}; Confirm all handles every one.` : ''}</div>
         {msg && <div className="notice">{msg}</div>}
         {db.review.length === 0 ? (
           <div className="empty">Review queue is empty.</div>
@@ -346,7 +359,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
           <>
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
-              {db.review.map((r) => (
+              {db.review.slice(0, 60).map((r) => (
                 <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : '#222' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <b>{r.merchant}</b>

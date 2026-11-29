@@ -81,7 +81,7 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
         <div className="sub">Automatic: new bank SMS are picked up as they arrive (even with the app closed) and put in Review. Nothing enters the ledger until you confirm it.</div>
         <div className="sub" style={{ marginTop: 6 }}>SMS permission: <b>{perm}</b></div>
         {perm !== 'granted' && <button className="btn-primary" style={{ marginTop: 10 }} onClick={grant}>Allow SMS access</button>}
-        {perm !== 'granted' && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => SmsInbox.openAppSettings()}>Open App settings (for "Allow restricted settings")</button>}
+        {perm !== 'granted' && <button className="btn-small btn-wide" onClick={() => SmsInbox.openAppSettings()}>Open App settings (for "Allow restricted settings")</button>}
         <button className="btn-primary" style={{ marginTop: 10 }} onClick={readInbox} disabled={busy}>
           {busy ? 'Reading inbox…' : 'Scan whole SMS history again'}
         </button>
@@ -143,7 +143,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
-        {!nAccess && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => SmsInbox.openAppSettings()}>Open App settings</button>}
+        {!nAccess && <button className="btn-small btn-wide" onClick={() => SmsInbox.openAppSettings()}>Open App settings</button>}
         <div className="sub" style={{ marginTop: 6 }}>Works for new bank emails and UPI app alerts from now on (Gmail must show notifications for your account).</div>
         <div className="sub">{db.lastSyncResult ? `Last sync: ${db.lastSyncResult}` : 'Never synced yet.'}</div>
         <button className="btn-primary" style={{ marginTop: 10 }} onClick={checkNow} disabled={busy}>{busy ? 'Checking…' : 'Check now'}</button>
@@ -218,7 +218,7 @@ export function ImportScreen({ ctx }: { ctx: MoreCtx }) {
     <ScreenShell title="Import statement" back={ctx.back}>
       <div className="card">
         <div className="card-title">Import a bank / app statement</div>
-        <div className="sub">PDF, CSV or Excel. Password-protected PDFs are not supported in this test build — export an unprotected copy or a CSV from your bank app. Parsed rows go to Review first; duplicates (same date + amount + shop) are flagged.</div>
+        <div className="sub">PDF, CSV or Excel. Password-protected PDFs are not supported — export an unprotected copy or a CSV from your bank app. Parsed rows go to Review first; duplicates (same date + amount + shop) are flagged.</div>
         <label className="btn-primary" style={{ display: 'block', textAlign: 'center', marginTop: 10, cursor: 'pointer' }}>
           {busy ? 'Parsing…' : 'Choose statement file'}
           <input type="file" accept=".pdf,.csv,.xls,.xlsx" style={{ display: 'none' }} onChange={onFile} disabled={busy} />
@@ -264,6 +264,24 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
     setBusy(false);
   }
 
+  async function shareBackup() {
+    setBusy(true); setMsg('');
+    try {
+      const name = `expense-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const data = JSON.stringify(db);
+      try {
+        const r = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, encoding: 'utf8' as any });
+        await Share.share({ title: 'Expense Tracker backup', url: r.uri, dialogTitle: 'Save backup file' });
+      } catch {
+        const blob = new Blob([data], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      }
+      ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `${db.txns.length} transactions, ${new Date().toLocaleString()}` }));
+      setMsg(`Backup ready: ${db.txns.length} transactions.`);
+    } catch (e: any) { setMsg(`Backup failed: ${String(e?.message || e)}`); }
+    setBusy(false);
+  }
+
   async function restoreNow() {
     setBusy(true);
     setMsg('');
@@ -301,19 +319,13 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
   return (
     <ScreenShell title="Backup & restore" back={ctx.back}>
       <div className="card">
-        <div className="card-title">Daily auto-backup</div>
-        <div className="sub">
-          {db.lastBackupResult ? `Last backup: ${db.lastBackupResult}` : 'No backup yet.'}
-        </div>
-        <div className="sub" style={{ marginTop: 6 }}>
-          When signed in with Google, backups go to your Google Drive (appDataFolder, file expense-tracker-backup.json) — free, same account you log in with. In this test build the backup runs when you tap “Back up now” or open the app; the final build will add a true daily background backup.
-        </div>
-        <button className="btn-primary" style={{ marginTop: 10 }} onClick={backUpNow} disabled={busy}>{busy ? 'Working…' : 'Back up now'}</button>
+        <div className="card-title">Backup file</div>
+        <div className="sub">Saves all your data as one file. Send it to WhatsApp, Drive or Gmail so you can restore after a reinstall or on a new phone.</div>
+        <button className="btn-primary" style={{ marginTop: 10 }} onClick={shareBackup} disabled={busy}>{busy ? 'Working…' : 'Share backup file'}</button>
       </div>
       <div className="card">
         <div className="card-title">Restore</div>
-        <button className="btn-primary" onClick={restoreNow} disabled={busy}>Restore from Google Drive</button>
-        <label className="btn-small" style={{ display: 'block', textAlign: 'center', marginTop: 8, cursor: 'pointer' }}>
+        <label className="btn-primary" style={{ textAlign: 'center', cursor: 'pointer' }}>
           Restore from backup file
           <input type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={restoreFromFile} />
         </label>

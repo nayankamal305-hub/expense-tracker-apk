@@ -130,6 +130,11 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       .map(([label, value]) => ({ label, value, color: categoryColor(db, label) }));
   }, [db, mk]);
 
+  const dayNum = new Date().getDate();
+  const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+  const todaySpent = thisMonth.filter((t) => t.kind === 'expense' && t.date === todayStr()).reduce((a, t) => a + t.amount, 0);
+  const dailyAvg = spent / Math.max(1, dayNum);
+  const projected = dailyAvg * daysInMonth;
   const unpaid = db.bills.filter((b) => !b.paid).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
   const recent = [...db.txns]
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
@@ -141,7 +146,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <div className="greet">Hi Kamal 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
 
-      <div className="card">
+      <div className="card hero">
         <Donut segments={byCat} total={spent} centerLabel="Spent" />
         <div className="stat-row">
           <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#2ed573' }}>{fmtINR(income)}</div></div>
@@ -151,6 +156,15 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
         {delta !== null && (
           <div className="delta">{delta > 0 ? '▲' : '▼'} {Math.abs(delta)}% vs last month</div>
         )}
+      </div>
+
+      <div className="card">
+        <div className="card-title">Today &amp; pace</div>
+        <div className="insight">
+          <div><span className="stat-label">Spent today</span><b>{fmtINR(todaySpent)}</b></div>
+          <div><span className="stat-label">Daily average</span><b>{fmtINR(dailyAvg)}</b></div>
+          <div><span className="stat-label">Month-end pace</span><b>{fmtINR(projected)}</b></div>
+        </div>
       </div>
 
       {db.review.length > 0 && (
@@ -610,7 +624,7 @@ export function BillsScreen({ ctx }: { ctx: Ctx }) {
               <div className="sub">{b.type.replace('_', ' ')} · Due {b.dueDate} · {fmtINR(b.amount)}</div>
             </div>
             <button
-              className={b.paid ? 'btn-small' : 'btn-primary'}
+              className="btn-small" style={b.paid ? undefined : { background: 'linear-gradient(135deg,#d6ff5a,#a6e22e)', color: '#000', border: 'none', flexShrink: 0 }}
               onClick={() => ctx.update((d) => ({ ...d, bills: d.bills.map((x) => (x.id === b.id ? { ...x, paid: !x.paid } : x)) }))}
             >
               {b.paid ? 'Paid ✓' : 'Mark as paid'}
@@ -662,7 +676,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'accounts' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
-    { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Daily backup to Google Drive', screen: 'backup' },
+    { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
     { label: '🔐 Google account', sub: 'Gmail auto-read needs no sign-in or API key', screen: 'google' },
   ];
   return (
@@ -677,7 +691,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker — TEST APK (v0.1.0). Data stays on this phone. Google sign-in, Gmail sync and Drive backup need a free Google Cloud setup (see Google account). SMS inbox reading needs the SMS permission. Sideloaded test build — not on Play Store.
+          Expense Tracker v1.3. Data stays on this phone. Bank SMS and Gmail bank alerts (via notification access) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
