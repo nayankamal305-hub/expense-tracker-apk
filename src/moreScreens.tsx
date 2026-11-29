@@ -67,7 +67,7 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
       setPerm(r.permission);
       setMsg(r.permission !== 'granted'
         ? 'SMS permission is not granted yet. Tap "Allow SMS access" first.'
-        : `Scanned ${r.scanned} messages from the last 30 days: ${r.items.length} new bank transactions added to Review.${r.error ? ' (' + r.error + ')' : ''}`);
+        : `Scanned ${r.scanned} messages (whole inbox history): ${r.items.length} new bank transactions added to Review.${r.error ? ' (' + r.error + ')' : ''}`);
     } catch (e: any) {
       setMsg(`Inbox reading failed: ${e?.message || e}. You can still paste an SMS below.`);
     }
@@ -83,7 +83,7 @@ export function SmsScreen({ ctx }: { ctx: MoreCtx }) {
         {perm !== 'granted' && <button className="btn-primary" style={{ marginTop: 10 }} onClick={grant}>Allow SMS access</button>}
         {perm !== 'granted' && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => SmsInbox.openAppSettings()}>Open App settings (for "Allow restricted settings")</button>}
         <button className="btn-primary" style={{ marginTop: 10 }} onClick={readInbox} disabled={busy}>
-          {busy ? 'Reading inbox…' : 'Read bank SMS from inbox'}
+          {busy ? 'Reading inbox…' : 'Scan whole SMS history again'}
         </button>
       </div>
       <div className="card">

@@ -51,8 +51,9 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   if (perm === 'granted') {
     try {
       const last = (await Preferences.get({ key: LAST_SCAN })).value;
-      const minDate = fullScan || !last ? Date.now() - 30 * 86400000 : Math.max(0, Number(last) - 3600000);
-      const r = await SmsInbox.getMessages({ minDate, limit: 400 });
+      const all = fullScan || !last;
+      const minDate = all ? 0 : Math.max(0, Number(last) - 3600000);
+      const r = await SmsInbox.getMessages({ minDate, limit: all ? 20000 : 400 });
       for (const m of r.messages || []) msgs.push({ source: 'sms', sender: m.sender || '', body: m.body || '', ts: m.ts });
       await Preferences.set({ key: LAST_SCAN, value: String(Date.now()) });
     } catch (e: any) { error = String(e?.message || e); }
