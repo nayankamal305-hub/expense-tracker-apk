@@ -96,7 +96,7 @@ export function SharedScreen({ ctx }: { ctx: Ctx }) {
     <div className="screen">
       <button className="back-btn" onClick={ctx.back}>‹ Back</button>
       <div className="greet">Shared groups</div>
-      <div className="card"><div className="sub">Everyone in a shared group sees the same expenses, who owes whom, and the history. Friends join once with the group's 2-digit code and their own phone number.</div></div>
+      <div className="card"><div className="sub">Everyone in a shared group sees the same expenses, who owes whom, and the history. Friends join once with the group's 4-digit code and their own phone number.</div></div>
       {owned.map((g) => (
         <button key={g.id} className="menu-item" onClick={() => setOpen({ gid: g.cloud!.gid, me: 'owner', code: g.cloud!.code })}>
           <div><b>👥 {g.name}</b><div className="sub">Your group · code {g.cloud!.code} · {g.members.length + 1} people</div></div></button>
@@ -124,7 +124,7 @@ export function SharedScreen({ ctx }: { ctx: Ctx }) {
         <div className="card">
           <div className="sub">Use the number the group owner has saved for you.</div>
           <input className="input" placeholder="Your mobile number" inputMode="numeric" value={ph} onChange={(e) => setPh(e.target.value)} />
-          <input className="input" placeholder="2-digit code" inputMode="numeric" maxLength={2} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+          <input className="input" placeholder="4-digit code" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
           <button className="btn-primary" disabled={busy} onClick={async () => {
             setBusy(true); setMsg('');
             try { const j = await joinGroup(ph, code); setJoined(await joinedGroups()); setJoin(false); setOpen({ gid: j.gid, me: j.phone }); }

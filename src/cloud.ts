@@ -95,14 +95,14 @@ export async function fsList(path: string): Promise<any[]> {
 }
 
 /* ---- Owner side ---- */
-export function newCode(): string { return String(Math.floor(Math.random() * 100)).padStart(2, '0'); }
+export function newCode(): string { return String(Math.floor(Math.random() * 10000)).padStart(4, '0'); }
 
 export async function ownerName(): Promise<string> {
   const s = await cloudSession(true);
   return (s.name || s.email.split('@')[0] || 'Owner').split(' ')[0];
 }
 
-/** Put a saved group online: 2-digit code, one invite per member phone. Returns the cloud info to save on the group. */
+/** Put a saved group online: 4-digit code, one invite per member phone. Returns the cloud info to save on the group. */
 export async function shareGroup(g: SplitGroup): Promise<{ gid: string; code: string }> {
   const s = await cloudSession(true);
   const gid = g.cloud?.gid || uid() + uid();
@@ -140,7 +140,7 @@ export const joinedGroups = () => readPref<Joined[]>(PREF_JOINED, []);
 export async function joinGroup(phoneRaw: string, code: string): Promise<Joined> {
   const phone = phone10(phoneRaw);
   if (phone.length !== 10) throw new Error('Enter your 10 digit mobile number.');
-  if (!/^\d{2}$/.test(code)) throw new Error('The code is 2 digits.');
+  if (!/^\d{4}$/.test(code)) throw new Error('The code is 4 digits.');
   const s = await cloudSession(true);
   const inv = `${phone}_${code}`;
   let invite: any;

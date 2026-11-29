@@ -22,7 +22,7 @@ export interface SplitGroup {
   id: string;
   name: string;
   members: { name: string; phone?: string }[]; // everyone except you (max 9)
-  cloud?: { gid: string; code: string }; // shared online: friends join with the 2-digit code
+  cloud?: { gid: string; code: string }; // shared online: friends join with the 4-digit code
 }
 
 export interface Txn {
