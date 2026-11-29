@@ -4,7 +4,7 @@ const config: CapacitorConfig = {
   appId: 'com.aryavarta.expensetracker',
   appName: 'Expense Tracker',
   webDir: 'dist',
-  backgroundColor: '#0b0b0b',
+  backgroundColor: '#f6f8f4',
   android: {
     allowMixedContent: true,
   },

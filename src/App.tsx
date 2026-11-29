@@ -17,7 +17,7 @@ import {
 import { guessCategory } from './parse';
 import { App as CapApp } from '@capacitor/app';
 import { TxnDetail, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
-import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken } from './google';
+import { syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
@@ -63,6 +63,12 @@ export default function App() {
     CapApp.addListener('backButton', () => { if (!handleBack()) CapApp.exitApp(); }).then((x) => { h = x; }).catch(() => {});
     return () => { h?.remove(); };
   }, []);
+
+  // Keep the native background worker (closed-app backup + email fetch) up to date
+  useEffect(() => {
+    const t = setTimeout(() => { pushBackgroundConfig(dbRef.current); }, 4000);
+    return () => clearTimeout(t);
+  }, [db]);
 
   // Daily Google Drive backup at the user's time (when the app is open)
   useEffect(() => {
@@ -412,10 +418,10 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
               {db.review.slice(0, 60).map((r) => (
-                <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : '#222' }}>
+                <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : '#e3e7df' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <b>{r.merchant}</b>
-                    <b style={{ color: r.kind === 'income' ? '#2ed573' : '#fff' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
+                    <b style={{ color: r.kind === 'income' ? '#1fa463' : '#1f2a24' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
                   <div className="sub">{r.date} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word' }}>{r.raw}</div>

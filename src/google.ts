@@ -180,3 +180,24 @@ export async function ensureLoginToken(): Promise<boolean> {
   if ((await tokenState(email)) === 'ok') return true;
   try { const r = await googleSignIn(false); return r.email === email; } catch { return false; }
 }
+
+/** Hand the native daily worker everything it needs (works with the app closed). */
+export async function pushBackgroundConfig(db: DB): Promise<void> {
+  try {
+    const { SmsInbox, isNative } = await import('./autosync');
+    if (!isNative()) return;
+    const login = (await getLoginEmail()) || '';
+    const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+    const accounts = Object.keys(a);
+    if (login && db.txns.length > 0) await SmsInbox.writeSnapshot({ json: JSON.stringify(db) });
+    await SmsInbox.configureBackground({ login, enabled: db.autoBackup, backupTime: db.backupTime || '02:00', accounts, senders: db.emailSenders });
+  } catch { /* native only */ }
+}
+
+export async function bgStatus(): Promise<{ backupAt: number; mailOkAt: number; errBackup: string; errMail: string } | null> {
+  try {
+    const { SmsInbox, isNative } = await import('./autosync');
+    if (!isNative()) return null;
+    return await SmsInbox.bgStatus();
+  } catch { return null; }
+}

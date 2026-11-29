@@ -47,7 +47,7 @@ export function Donut({ segments, total, centerLabel }: { segments: { label: str
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
       <svg width="170" height="170" viewBox="0 0 170 170">
-        <circle cx="85" cy="85" r={r} fill="none" stroke="#1e1e1e" strokeWidth="18" />
+        <circle cx="85" cy="85" r={r} fill="none" stroke="#e8ece6" strokeWidth="18" />
         {segments.map((s, i) => {
           if (total <= 0 || s.value <= 0) return null;
           const frac = s.value / total;
@@ -69,17 +69,17 @@ export function Donut({ segments, total, centerLabel }: { segments: { label: str
           offset += dash;
           return el;
         })}
-        <text x="85" y="80" textAnchor="middle" fill="#fff" fontSize="17" fontWeight="700">{fmtINR(total)}</text>
-        <text x="85" y="100" textAnchor="middle" fill="#888" fontSize="11">{centerLabel}</text>
+        <text x="85" y="80" textAnchor="middle" fill="#1f2a24" fontSize="17" fontWeight="700">{fmtINR(total)}</text>
+        <text x="85" y="100" textAnchor="middle" fill="#7a857e" fontSize="11">{centerLabel}</text>
       </svg>
       <div style={{ flex: 1, minWidth: 0 }}>
         {segments.slice(0, 5).map((s) => (
           <div key={s.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-            <span style={{ color: '#ccc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ color: '#3d4a43', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: s.color, marginRight: 6 }} />
               {s.label}
             </span>
-            <span style={{ color: '#fff', fontWeight: 600 }}>{total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
+            <span style={{ color: '#1f2a24', fontWeight: 600 }}>{total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
           </div>
         ))}
       </div>
@@ -95,7 +95,7 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
           <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.merchant}</span>
-          <span style={{ fontWeight: 700, color: t.kind === 'income' ? '#2ed573' : '#fff', whiteSpace: 'nowrap' }}>
+          <span style={{ fontWeight: 700, color: t.kind === 'income' ? '#1fa463' : '#1f2a24', whiteSpace: 'nowrap' }}>
             {t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}
           </span>
         </div>
@@ -152,9 +152,9 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <div className="card hero">
         <Donut segments={byCat} total={spent} centerLabel="Spent" />
         <div className="stat-row">
-          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#2ed573' }}>{fmtINR(income)}</div></div>
+          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#1fa463' }}>{fmtINR(income)}</div></div>
           <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
-          <div><div className="stat-label">Saved</div><div className="stat-val" style={{ color: '#c8f542' }}>{fmtINR(income - spent)}</div></div>
+          <div><div className="stat-label">Saved</div><div className="stat-val" style={{ color: '#2a9d6e' }}>{fmtINR(income - spent)}</div></div>
         </div>
         {delta !== null && (
           <div className="delta">{delta > 0 ? '▲' : '▼'} {Math.abs(delta)}% vs last month</div>
@@ -336,14 +336,14 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
           <div className="bars">
             {chart.days.map((d) => (
               <div key={d.label} className="bar-col" title={`${d.label}: ${fmtINR(kind === 'expense' ? d.exp : d.inc)}`}>
-                <div className="bar" style={{ height: `${Math.max(2, ((kind === 'expense' ? d.exp : d.inc) / chart.max) * 90)}px`, background: kind === 'expense' ? '#ff6b81' : '#2ed573' }} />
+                <div className="bar" style={{ height: `${Math.max(2, ((kind === 'expense' ? d.exp : d.inc) / chart.max) * 90)}px`, background: kind === 'expense' ? '#ff6b81' : '#1fa463' }} />
                 <div className="bar-label">{d.label}</div>
               </div>
             ))}
           </div>
         ) : (
           <svg viewBox="0 0 320 120" style={{ width: '100%' }}>
-            <line x1="0" y1="110" x2="320" y2="110" stroke="#333" />
+            <line x1="0" y1="110" x2="320" y2="110" stroke="#dfe4dc" />
             {chart.pts.map((p, i) => {
               const x = chart.pts.length === 1 ? 160 : (i / (chart.pts.length - 1)) * 300 + 10;
               const yE = 110 - (p.exp / chart.max) * 95;
@@ -358,13 +358,13 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
                       <line x1={(chart.pts.length === 1 ? 160 : ((i - 1) / (chart.pts.length - 1)) * 300 + 10)} y1={110 - (chart.pts[i - 1].inc / chart.max) * 95} x2={x} y2={yI} stroke="#2ed573" strokeWidth="2" />
                     </>
                   )}
-                  <text x={x} y="119" textAnchor="middle" fill="#888" fontSize="9">{p.label}</text>
+                  <text x={x} y="119" textAnchor="middle" fill="#7a857e" fontSize="9">{p.label}</text>
                 </g>
               );
             })}
           </svg>
         )}
-        <div className="legend"><span><i style={{ background: '#ff6b81' }} /> Expense</span><span><i style={{ background: '#2ed573' }} /> Income</span></div>
+        <div className="legend"><span><i style={{ background: '#ff6b81' }} /> Expense</span><span><i style={{ background: '#1fa463' }} /> Income</span></div>
       </div>
 
       <div className="card">
@@ -378,7 +378,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
                 <span>{b.category}</span>
                 <span>{fmtINR(b.spent)} / {fmtINR(b.scaled)} · {b.pct}%</span>
               </div>
-              <div className="ring"><div style={{ width: `${Math.min(100, b.pct)}%`, background: b.pct > 100 ? '#ff4757' : '#c8f542' }} /></div>
+              <div className="ring"><div style={{ width: `${Math.min(100, b.pct)}%`, background: b.pct > 100 ? '#ff4757' : '#2a9d6e' }} /></div>
             </div>
           ))
         )}
@@ -417,7 +417,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
           <div className="card-title">Categories</div>
           {byCat.map((c) => (
             <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-              <span>{c.label} <span style={{ color: '#888' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
+              <span>{c.label} <span style={{ color: '#7a857e' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
             </div>
           ))}
@@ -457,7 +457,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         ) : (
           upcoming.map((u, i) => (
             <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-              <span>{u.name} <span style={{ color: '#888' }}>· {u.what} · {u.date.slice(5)}</span></span>
+              <span>{u.name} <span style={{ color: '#7a857e' }}>· {u.what} · {u.date.slice(5)}</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(u.amount)}</span>
             </div>
           ))
@@ -568,8 +568,8 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
-          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#2ed573' }}>{fmtINR(income)}</div></div>
-          <div><div className="stat-label">Net</div><div className="stat-val" style={{ color: '#c8f542' }}>{fmtINR(income - spent)}</div></div>
+          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#1fa463' }}>{fmtINR(income)}</div></div>
+          <div><div className="stat-label">Net</div><div className="stat-val" style={{ color: '#2a9d6e' }}>{fmtINR(income - spent)}</div></div>
         </div>
         <button className="btn-small" style={{ marginTop: 10 }} onClick={downloadCSV}>⬇ Export CSV ({tx.length})</button>
       </div>
@@ -586,7 +586,7 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
                 <button
                   key={ds}
                   className={`cal-day ${day === ds ? 'cal-day-on' : ''}`}
-                  style={{ background: v > 0 ? `rgba(200,245,66,${heat})` : '#151515', color: v > 0 && heat > 0.55 ? '#000' : '#fff' }}
+                  style={{ background: v > 0 ? `rgba(54,179,126,${heat})` : '#eef1ec', color: v > 0 && heat > 0.55 ? '#1f2a24' : '#1f2a24' }}
                   onClick={() => setDay(day === ds ? null : ds)}
                 >
                   {Number(ds.slice(8))}
@@ -635,7 +635,7 @@ export function BillsScreen({ ctx }: { ctx: Ctx }) {
               <div className="sub">{b.type.replace('_', ' ')} · Due {b.dueDate} · {fmtINR(b.amount)}</div>
             </div>
             <button
-              className="btn-small" style={b.paid ? undefined : { background: 'linear-gradient(135deg,#d6ff5a,#a6e22e)', color: '#000', border: 'none', flexShrink: 0 }}
+              className="btn-small" style={b.paid ? undefined : { background: '#36b37e', color: '#1f2a24', border: 'none', flexShrink: 0 }}
               onClick={() => ctx.update((d) => ({ ...d, bills: d.bills.map((x) => (x.id === b.id ? { ...x, paid: !x.paid } : x)) }))}
             >
               {b.paid ? 'Paid ✓' : 'Mark as paid'}

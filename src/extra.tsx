@@ -3,7 +3,7 @@ import { Share } from '@capacitor/share';
 import { DB, SplitShare, Txn } from './types';
 import { fmtINR, fmtTime, uid, categoryColor } from './store';
 import { SmsInbox, isNative } from './autosync';
-import { getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
+import { bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
 const stack: { id: number; fn: () => void }[] = [];
@@ -32,7 +32,7 @@ export function TxnDetail({ t, db, close, edit }: { t: Txn; db: DB; close: () =>
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-title">{t.merchant}</div>
-        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? '#2ed573' : '#fff' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
+        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? '#1fa463' : '#1f2a24' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
         <div className="sub" style={{ marginTop: 6 }}>
           <span className="dotc" style={{ background: categoryColor(db, t.category) }} /> {t.category}
         </div>
@@ -211,7 +211,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       <div className="greet">Friends & settle up</div>
       <div className="card">
         <div className="stat-label">Friends owe you</div>
-        <div className="stat-val" style={{ color: '#c8f542' }}>{fmtINR(grand)}</div>
+        <div className="stat-val" style={{ color: '#2a9d6e' }}>{fmtINR(grand)}</div>
         <div className="sub">Split any transaction with up to 9 people (add sheet, or tap a transaction, Edit). Tap Settled when a friend pays you back.</div>
       </div>
       {owed.length === 0 && <div className="empty">Nobody owes you anything right now.</div>}
@@ -307,6 +307,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
           <input className="input" type="time" style={{ width: 130, margin: 0 }} value={db.backupTime} onChange={(ev) => ctx.update((d) => ({ ...d, backupTime: ev.target.value || '02:00' }))} />
         </div>
         <div className="sub" style={{ marginTop: 6 }}>{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'No backup yet.'}</div>
+        <BgLine />
         <div className="sub">Runs when the app is open at or after that time (Android does not let this app wake itself with Google sign-in). Open the app once a day, or tap Back up now.</div>
       </div>
       <div className="card">
@@ -325,6 +326,18 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
         <div className="sub" style={{ marginTop: 8 }}>Google shows an "unverified app" screen the first time: tap Advanced, then Continue. This is a personal build, only approved test accounts can sign in. Google asks you to sign in again about once a week.</div>
       </div>
       {msg && <div className="notice" style={{ whiteSpace: 'pre-line' }}>{msg}</div>}
+    </div>
+  );
+}
+
+function BgLine() {
+  const [s, setS] = useState<any>(null);
+  useEffect(() => { bgStatus().then(setS); }, []);
+  if (!s) return null;
+  const f = (t: number) => (t ? new Date(t).toLocaleString() : 'not yet');
+  return (
+    <div className="sub" style={{ marginTop: 4 }}>
+      Background (app closed): backup {f(s.backupAt)}{s.errBackup ? ` (${s.errBackup === 'SIGN_IN_NEEDED' ? 'open Google screen and sign in once' : s.errBackup})` : ''} · email check {f(s.mailOkAt)}{s.errMail ? ` (${s.errMail})` : ''}
     </div>
   );
 }

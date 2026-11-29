@@ -14,7 +14,17 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import androidx.work.Constraints;
+import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.PeriodicWorkRequest;
+import androidx.work.WorkManager;
+import androidx.work.Data;
+import java.util.concurrent.TimeUnit;
+import java.io.File;
+import java.io.FileOutputStream;
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 @CapacitorPlugin(
     name = "SmsInbox",
@@ -97,6 +107,59 @@ public class SmsInboxPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("contacts", out);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void configureBackground(PluginCall call) {
+        try {
+            JSONObject cfg = new JSONObject();
+            cfg.put("login", call.getString("login", ""));
+            cfg.put("enabled", call.getBoolean("enabled", true));
+            cfg.put("accounts", new JSONArray(call.getArray("accounts", new JSArray()).toString()));
+            cfg.put("senders", new JSONArray(call.getArray("senders", new JSArray()).toString()));
+            getContext().getSharedPreferences(BgWorker.PREFS, android.content.Context.MODE_PRIVATE).edit().putString("cfg", cfg.toString()).apply();
+            String hm = call.getString("backupTime", "02:00");
+            int h = Integer.parseInt(hm.split(":")[0]);
+            int m = Integer.parseInt(hm.split(":")[1]);
+            java.util.Calendar now = java.util.Calendar.getInstance();
+            java.util.Calendar t = java.util.Calendar.getInstance();
+            t.set(java.util.Calendar.HOUR_OF_DAY, h); t.set(java.util.Calendar.MINUTE, m); t.set(java.util.Calendar.SECOND, 0);
+            if (t.before(now)) t.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            long delay = t.getTimeInMillis() - now.getTimeInMillis();
+            Constraints net = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
+            PeriodicWorkRequest backup = new PeriodicWorkRequest.Builder(BgWorker.class, 24, TimeUnit.HOURS)
+                .setInitialDelay(delay, TimeUnit.MILLISECONDS).setConstraints(net)
+                .setInputData(new Data.Builder().putString("mode", "backup").build()).build();
+            PeriodicWorkRequest mail = new PeriodicWorkRequest.Builder(BgWorker.class, 60, TimeUnit.MINUTES)
+                .setConstraints(net).setInputData(new Data.Builder().putString("mode", "mail").build()).build();
+            WorkManager wm = WorkManager.getInstance(getContext());
+            wm.enqueueUniquePeriodicWork("et_backup", ExistingPeriodicWorkPolicy.UPDATE, backup);
+            wm.enqueueUniquePeriodicWork("et_mail", ExistingPeriodicWorkPolicy.UPDATE, mail);
+            call.resolve();
+        } catch (Exception e) { call.reject("CONFIG_FAILED: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void writeSnapshot(PluginCall call) {
+        try {
+            String json = call.getString("json", "");
+            File f = new File(getContext().getFilesDir(), "snapshot.json");
+            File tmp = new File(getContext().getFilesDir(), "snapshot.tmp");
+            try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(json.getBytes("UTF-8")); }
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f); }
+            call.resolve();
+        } catch (Exception e) { call.reject("WRITE_FAILED: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void bgStatus(PluginCall call) {
+        android.content.SharedPreferences sp = getContext().getSharedPreferences(BgWorker.PREFS, android.content.Context.MODE_PRIVATE);
+        JSObject r = new JSObject();
+        r.put("backupAt", sp.getLong("backupAt", 0L));
+        r.put("mailOkAt", sp.getLong("mailOkAt", 0L));
+        r.put("errBackup", sp.getString("err_backup", ""));
+        r.put("errMail", sp.getString("err_mail", ""));
+        call.resolve(r);
     }
 
     @PluginMethod

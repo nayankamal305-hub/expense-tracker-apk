@@ -62,7 +62,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
   const items: ReviewItem[] = [];
   for (const m of msgs) {
-    const isEmail = m.source.startsWith('notif:');
+    const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:');
     const text = isEmail ? `${m.title || ''}. ${m.body}` : m.body;
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
