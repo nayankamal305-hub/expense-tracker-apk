@@ -308,7 +308,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
         </div>
         <div className="sub" style={{ marginTop: 6 }}>{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'No backup yet.'}</div>
         <BgLine />
-        <div className="sub">Runs when the app is open at or after that time (Android does not let this app wake itself with Google sign-in). Open the app once a day, or tap Back up now.</div>
+        <div className="sub">Runs by itself in the background around that time, even when the app is closed (needs internet). If the line above shows a sign-in error, open this screen and sign in once. You can also tap Back up now.</div>
       </div>
       <div className="card">
         <div className="card-title">Gmail accounts to read bank emails (2-3)</div>
