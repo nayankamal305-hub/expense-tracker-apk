@@ -82,16 +82,21 @@ export function guessCategory(merchant: string, kind: 'expense' | 'income'): str
     if (/salary|payroll|employer/i.test(merchant)) return 'Salary';
     return 'Other Income';
   }
-  const m = merchant.toLowerCase();
-  if (/swiggy|zomato|dominos|pizza|burger|cafe|coffee|restaurant|food|dining|mcdonald|kfc|subway|haldiram|bikaner/i.test(m)) return 'Food & Dining';
-  if (/bigbasket|blinkit|zepto|dmart|grocery|kirana|supermarket|reliance fresh|more store/i.test(m)) return 'Groceries';
-  if (/uber|ola|metro|railway|irctc|fuel|petrol|diesel|fastag|parking|indigo|airlines|redbus/i.test(m)) return 'Transport';
-  if (/amazon|flipkart|myntra|ajio|meesho|shopping|mall|decathlon|nike|zara|h&m/i.test(m)) return 'Shopping';
-  if (/netflix|prime|hotstar|spotify|bookmyshow|pvr|inox|cinema|game/i.test(m)) return 'Entertainment';
-  if (/electric|bescom|tata power|gas|water|broadband|jio|airtel|vi |vodafone|dth|dish|rent/i.test(m)) return 'Bills & Utilities';
-  if (/hospital|pharmacy|apollo|medplus|clinic|doctor|lab|diagnostic/i.test(m)) return 'Health';
-  if (/school|college|university|course|udemy|coursera|exam|tuition/i.test(m)) return 'Education';
-  if (/hotel|oyo|makemytrip|goibibo|flight|travel|tour/i.test(m)) return 'Travel';
+  const m = ' ' + merchant.toLowerCase().replace(/[^a-z0-9&+ ]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  // On-device keyword map (free, offline). First match wins; order matters.
+  const MAP: [string, RegExp][] = [
+    ['Health', /pharm|medic|chemist|apollo|1mg|netmeds|practo|hospital|clinic|doctor|\bdr\b|dental|diagnos|pathlab|\blab\b|healthcare|wellness|optical|lenskart|physio|gym|fitness|cult fit|cultfit/],
+    ['Groceries', /bigbasket|big basket|blinkit|grofers|zepto|instamart|jiomart|dmart|d mart|grocer|kirana|supermarket|super market|reliance fresh|reliance smart|more retail|spencer|nature basket|milk|dairy|amul|mother dairy|vegetable|sabzi|fruit|general store|provision|mart /],
+    ['Food & Dining', /swiggy|zomato|eatsure|dominos|domino|pizza|burger|kfc|mcdonald|subway|starbucks|chaayos|chai|tea |cafe|coffee|bakery|biryani|restaurant|restro|dhaba|kitchen|sweets|haldiram|bikaner|tiffin|mess |canteen|juice|ice cream|icecream|baskin|barbeque|food|dining|eatery|bhojan|thali|paratha|dosa|momo|wow |faasos|behrouz|box8|magicpin/],
+    ['Transport', /uber|\bola\b|ola cab|rapido|namma yatri|meru|blu smart|cab |taxi|metro|dmrc|irctc|railway|redbus|abhibus|ksrtc|msrtc|bmtc|best bus|bus |fastag|toll|parking|petrol|diesel|fuel|bharat petroleum|bpcl|hpcl|hindustan petroleum|indian oil|iocl|shell |nayara|auto |indigo|air india|vistara|spicejet|akasa|airlines|airways/],
+    ['Travel', /makemytrip|goibibo|cleartrip|ixigo|yatra|easemytrip|airbnb|oyo|treebo|fabhotel|hotel|resort|homestay|hostel|trip|tour|travels/],
+    ['Entertainment', /netflix|prime video|hotstar|disney|spotify|gaana|jiosaavn|youtube|zee5|sonyliv|sony liv|bookmyshow|pvr|inox|cinema|movie|steam|playstation|xbox|google play|app store|apple.com|games?\b|dream11|mpl|gaming/],
+    ['Bills & Utilities', /electric|bescom|msedcl|mseb|tata power|adani electricity|torrent power|bijli|gas|mahanagar|indane|hp gas|bharatgas|water|broadband|wifi|act fibernet|jio|airtel|\bvi\b|vodafone|idea|bsnl|recharge|postpaid|prepaid|dth|dish tv|tata play|tatasky|sun direct|rent|maintenance|society|insurance|lic |premium|emi|loan|credit card bill|cred |municipal|property tax|challan/],
+    ['Education', /school|college|university|institute|academy|tuition|coaching|course|udemy|coursera|byju|unacademy|physics wallah|vedantu|exam|fees|library|books?\b|stationery|upgrad|skillshare/],
+    ['Shopping', /amazon|flipkart|myntra|ajio|meesho|nykaa|tata cliq|snapdeal|croma|reliance digital|vijay sales|decathlon|nike|adidas|puma|zara|h&m|lifestyle|pantaloons|westside|max fashion|shoppers stop|ikea|pepperfry|urban ladder|mall|mobile|electronics|garments|fashion|boutique|footwear|jewel|store|shop|mart/],
+    ['Personal', /salon|parlour|parlor|spa|barber|urban company|urbanclap|laundry|dry clean|tailor|gift/],
+  ];
+  for (const [cat, re] of MAP) if (re.test(m)) return cat;
   return 'Other';
 }
 

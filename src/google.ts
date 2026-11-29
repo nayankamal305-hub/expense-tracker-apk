@@ -1,7 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { parseBankSMS, toReviewItem } from './parse';
 import { DB, ReviewItem } from './types';
-import { WEB_CLIENT_ID, timeOf, toDateStr } from './store';
+import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
 import { sameTxn } from './autosync';
 
 export const GMAIL_SCOPES = [
@@ -90,8 +90,7 @@ function bodyOf(payload: any): string {
   };
   walk(payload);
   if (!plain && payload?.body?.data) plain = b64(payload.body.data);
-  if (plain) return plain;
-  return html.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  return cleanText(plain || html);
 }
 
 export interface GmailResult { email: string; read: number; found: number; items: ReviewItem[]; error?: string }
@@ -114,8 +113,8 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
       try {
         const msg = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`);
         read++;
-        const text = bodyOf(msg.payload) || msg.snippet || '';
-        const subj = (msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '';
+        const text = bodyOf(msg.payload) || cleanText(msg.snippet || '');
+        const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) continue;
         const ts = Number(msg.internalDate) || Date.now();

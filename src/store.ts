@@ -292,12 +292,34 @@ export function dayLabel(date: string, time?: string): string {
 }
 /** The one main line of an SMS/email: the sentence that carries the amount, kept short. */
 export function mainLine(orig: string): string {
-  const flat = orig.replace(/\b(rs|inr|no|ref|a\/c)\./gi, '$1').replace(/\s+/g, ' ').trim();
-  const parts = flat.split(/(?<=[.!?])\s+/);
-  const hit = parts.find((s) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(s)) || parts[0] || flat;
+  const clean = cleanText(orig).replace(/\b(rs|inr|no|ref|a\/c)\./gi, '$1');
+  const parts = clean.split(/\n+|(?<=[.!?])\s+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const hit = parts.find((x) => /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(x)) || parts[0] || '';
   return hit.length > 140 ? hit.slice(0, 137) + '…' : hit;
 }
 
 export function cmpReviewNewest(a: { date: string; time?: string }, b: { date: string; time?: string }): number {
   return (b.date + ' ' + (b.time || '00:00')).localeCompare(a.date + ' ' + (a.time || '00:00'));
+}
+
+const ENT: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: '-', mdash: '-', hellip: '...', copy: '(c)', reg: '(R)', rupee: '₹', zwnj: '', zwj: '' };
+/** Turn email HTML (or plain text with leftover markup) into clean readable text. Never returns tags, entities or links. */
+export function cleanText(input: string): string {
+  let s = String(input || '');
+  s = s.replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(head|style|script|title)[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<\s*(br|\/p|\/div|\/tr|\/li|\/h\d|\/table)\b[^>]*>/gi, '\n')
+    .replace(/<\s*\/t[dh]\s*>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  s = s.replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ' '; } })
+    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return ' '; } })
+    .replace(/&([a-z]+);/gi, (m, n) => (n.toLowerCase() in ENT ? ENT[n.toLowerCase()] : ' '));
+  s = s.replace(/[\u200b-\u200f\u2060\ufeff\u00ad\u034f]/g, '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[{][^{}]*[}]/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+  return s.trim();
 }

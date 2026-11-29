@@ -1,7 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
-import { timeOf } from './store';
+import { timeOf, cleanText } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
 
 interface RawMsg { source: string; sender: string; title?: string; body: string; ts: number }
@@ -63,7 +63,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   const items: ReviewItem[] = [];
   for (const m of msgs) {
     const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:');
-    const text = isEmail ? `${m.title || ''}. ${m.body}` : m.body;
+    const text = isEmail ? cleanText(`${m.title || ''}. ${m.body}`) : m.body;
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
     const p = parseBankSMS(text);

@@ -417,7 +417,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
     };
     update((d) => {
       let n = { ...d, txns: [txn, ...d.txns], review: d.review.filter((r) => r.id !== id) };
-      if (category !== item.category && item.kind === 'expense') n = learnRule(n, item.merchant, category);
+      if (item.kind === 'expense' && (category !== item.category || ruleCategory(d, item.merchant) !== category)) n = learnRule(n, item.merchant, category);
       return n;
     });
   }
@@ -440,7 +440,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
     }));
     update((d) => {
       let n = { ...d, txns: [...txns, ...d.txns], review: [] as typeof d.review };
-      for (const item of fresh) { const c = cats[item.id]; if (c && c !== item.category && item.kind === 'expense') n = learnRule(n, item.merchant, c); }
+      for (const item of fresh) { const c = cats[item.id]; if (c && item.kind === 'expense') n = learnRule(n, item.merchant, c); }
       return n;
     });
     setMsg(`Confirmed ${txns.length} transactions into the ledger.${dupes ? ` Skipped ${dupes} possible duplicates.` : ''}`);
@@ -467,7 +467,7 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word' }}>{mainLine(r.raw)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>
+                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => setCats({ ...cats, [r.id]: e.target.value })}>
                       {['Food & Dining', 'Groceries', 'Transport', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}
