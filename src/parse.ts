@@ -10,6 +10,9 @@ export interface ParsedTxn {
   category: string;
   date: string;
   raw: string;
+  time?: string;
+  orig?: string;
+  origFrom?: string;
 }
 
 const BANK_HINTS = [
@@ -93,7 +96,7 @@ export function looksLikeBankSMS(body: string, sender: string): boolean {
   return /debited|credited/.test(b) && /rs\.?|inr|₹/.test(b);
 }
 
-export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[]): ReviewItem {
+export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[], extra?: { time?: string; orig?: string; origFrom?: string }): ReviewItem {
   const duplicate = existing.some(
     (t) => t.date === p.date && Math.abs(t.amount - p.amount) < 0.01 && t.merchant.toLowerCase() === p.merchant.toLowerCase()
   );
@@ -106,6 +109,9 @@ export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', e
     date: p.date,
     source,
     raw: p.raw,
+    time: extra?.time ?? p.time,
+    orig: extra?.orig ?? p.orig,
+    origFrom: extra?.origFrom ?? p.origFrom,
     duplicate,
   };
 }
@@ -127,6 +133,9 @@ export function parseCSVFile(text: string): ParsedTxn[] {
   const amtCol = findCol('amount', 'debit', 'withdrawal', 'value');
   const descCol = findCol('description', 'narration', 'merchant', 'particulars', 'payee', 'details');
   const typeCol = findCol('type', 'dr/cr', 'debit/credit', 'cr/dr');
+  const timeCol = header.findIndex((h) => h === 'time' || h === 'timestamp' || h === 'datetime' || h === 'date time');
+  const textCol = header.findIndex((h) => ['email text', 'text', 'snippet', 'original', 'body', 'email', 'message', 'sms'].includes(h));
+  const acctCol = header.findIndex((h) => h === 'account' || h === 'from');
   const out: ParsedTxn[] = [];
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
@@ -135,13 +144,14 @@ export function parseCSVFile(text: string): ParsedTxn[] {
     const amount = parseFloat(amtRaw);
     if (!amount || amount <= 0) continue;
     const merchant = (row[descCol] || 'Statement entry').trim().slice(0, 60) || 'Statement entry';
-    const date = normaliseDate(row[dateCol] || '') || todayStr();
+    const date = normaliseDate((row[dateCol] || '').slice(0, 10)) || normaliseDate(row[dateCol] || '') || todayStr();
+    const tm = (timeCol >= 0 ? row[timeCol] : row[dateCol] || '').match(/(\d{1,2}):(\d{2})/);
     let kind: 'expense' | 'income' = 'expense';
     if (typeCol >= 0) {
       const t = (row[typeCol] || '').toLowerCase();
       if (/cr|credit|deposit/.test(t)) kind = 'income';
     }
-    out.push({ kind, amount: Math.abs(amount), merchant, category: guessCategory(merchant, kind), date, raw: row.join(' | ').slice(0, 200) });
+    out.push({ kind, amount: Math.abs(amount), merchant, category: guessCategory(merchant, kind), date, raw: row.join(' | ').slice(0, 200), time: tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : undefined, orig: textCol >= 0 && row[textCol] ? row[textCol] : undefined, origFrom: acctCol >= 0 && row[acctCol] ? `Imported · ${row[acctCol]}` : undefined });
   }
   return out;
 }

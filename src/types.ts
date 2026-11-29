@@ -3,8 +3,15 @@ export type Period = 'month' | 'quarter' | 'year' | 'all';
 
 export interface SplitShare {
   name: string;
+  phone?: string;
   share: number;
   settled: boolean;
+}
+
+export interface SplitGroup {
+  id: string;
+  name: string;
+  members: { name: string; phone?: string }[]; // everyone except you (max 9)
 }
 
 export interface Txn {
@@ -18,6 +25,9 @@ export interface Txn {
   location?: string;
   splits?: SplitShare[];
   receipt?: string; // data URL (small, downscaled)
+  time?: string; // HH:MM (24h) exact time
+  orig?: string; // original SMS / email text as received
+  origFrom?: string; // SMS sender or email account
   source?: 'manual' | 'sms' | 'email' | 'import' | 'recurring';
   createdAt: number;
 }
@@ -25,6 +35,7 @@ export interface Txn {
 export interface Budget {
   category: string;
   monthlyLimit: number;
+  months?: Record<string, number>; // 'YYYY-MM' -> limit for that month only
 }
 
 export interface Bill {
@@ -70,6 +81,9 @@ export interface ReviewItem {
   date: string;
   source: 'sms' | 'email' | 'import';
   raw: string;
+  time?: string;
+  orig?: string;
+  origFrom?: string;
   duplicate?: boolean;
 }
 
@@ -95,7 +109,9 @@ export interface DB {
   lastSyncResult: string | null;
   lastBackup: string | null;
   lastBackupResult: string | null;
-  googleClientId: string; // Web OAuth client id (empty until Kamal sets it up)
+  googleClientId: string;
+  gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
+  groups: SplitGroup[];
 }
 
 export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [

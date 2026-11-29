@@ -3,7 +3,6 @@ import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
-import { syncGmail, backupToDrive, restoreFromDrive  } from './google';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
@@ -13,6 +12,7 @@ export interface MoreCtx {
   db: DB;
   update: (fn: (db: DB) => DB) => void;
   back: () => void;
+  goGoogle?: () => void;
 }
 
 function ScreenShell({ title, children, back }: { title: string; children: React.ReactNode; back: () => void }) {
@@ -112,26 +112,6 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
     if (r.items.length) ctx.update((d) => ({ ...d, review: [...r.items, ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Found ${r.items.length} new` }));
     setNAccess(r.notif);
     setMsg(`Checked: ${r.items.length} new transactions added to Review.`);
-    setBusy(false);
-  }
-
-  async function syncNow() {
-    setBusy(true);
-    setMsg('');
-    try {
-      const res = await syncGmail(db);
-      ctx.update((d) => ({
-        ...d,
-        review: [...res.items, ...d.review],
-        lastSync: new Date().toISOString(),
-        lastSyncResult: `Read ${res.read} bank emails — found ${res.found} transactions, ${res.found} added to Review`,
-      }));
-      setMsg(`Read ${res.read} bank emails — found ${res.found} transactions. They are in Review now; confirm them from the Home banner.`);
-    } catch (e: any) {
-      const m = String(e?.message || e);
-      if (m === 'NOT_SIGNED_IN') setMsg('Not signed in with Google yet. Go to More → Google account, paste the Web client ID and sign in first.');
-      else setMsg(`Sync failed: ${m}`);
-    }
     setBusy(false);
   }
 
@@ -236,34 +216,6 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function backUpNow() {
-    setBusy(true);
-    setMsg('');
-    try {
-      const id = await backupToDrive(db);
-      ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `Backup uploaded to Google Drive as expense-tracker-backup.json (${db.txns.length} transactions, ${db.bills.length} bills, ${db.accounts.length} accounts)` }));
-      setMsg(`Backup uploaded to your Google Drive (appDataFolder, file id ${id.slice(0, 12)}…). Restore it on a new phone from this same screen.`);
-    } catch (e: any) {
-      const m = String(e?.message || e);
-      if (m === 'NOT_SIGNED_IN') {
-        // Local fallback: save JSON file and share it
-        try {
-          const json = JSON.stringify(db, null, 2);
-          await Filesystem.writeFile({ path: 'expense-tracker-backup.json', data: btoa(unescape(encodeURIComponent(json))), directory: Directory.Documents });
-          const uri = await Filesystem.getUri({ path: 'expense-tracker-backup.json', directory: Directory.Documents });
-          await Share.share({ title: 'Expense Tracker backup', url: uri.uri, dialogTitle: 'Save backup file' });
-          ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `Local backup file saved (${db.txns.length} transactions) — Drive backup needs Google sign-in` }));
-          setMsg('Not signed in with Google, so the backup was saved as a file on this phone instead (expense-tracker-backup.json). For automatic daily backup to Google Drive, sign in first (More → Google account).');
-        } catch (err: any) {
-          setMsg(`Local backup failed: ${err?.message || err}`);
-        }
-      } else {
-        setMsg(`Drive backup failed: ${m}`);
-      }
-    }
-    setBusy(false);
-  }
-
   async function shareBackup() {
     setBusy(true); setMsg('');
     try {
@@ -279,23 +231,6 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
       ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `${db.txns.length} transactions, ${new Date().toLocaleString()}` }));
       setMsg(`Backup ready: ${db.txns.length} transactions.`);
     } catch (e: any) { setMsg(`Backup failed: ${String(e?.message || e)}`); }
-    setBusy(false);
-  }
-
-  async function restoreNow() {
-    setBusy(true);
-    setMsg('');
-    try {
-      const remote = await restoreFromDrive();
-      if (!remote) { setMsg('No backup found in your Google Drive yet.'); setBusy(false); return; }
-      if (!confirm(`Restore backup? This REPLACES all current data (${db.txns.length} transactions) with the backup (${remote.txns.length} transactions).`)) { setBusy(false); return; }
-      const merged = { ...remote, googleClientId: db.googleClientId };
-      saveDB(merged);
-      ctx.update(() => merged);
-      setMsg(`Restored ${remote.txns.length} transactions from Google Drive.`);
-    } catch (e: any) {
-      setMsg(`Restore failed: ${String(e?.message || e)}`);
-    }
     setBusy(false);
   }
 
@@ -318,6 +253,11 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
 
   return (
     <ScreenShell title="Backup & restore" back={ctx.back}>
+      <div className="card">
+        <div className="card-title">Backup to your Google account</div>
+        <div className="sub">{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Your login account keeps one backup you can restore from anywhere.'}</div>
+        <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => ctx.goGoogle?.()}>Open Google account</button>
+      </div>
       <div className="card">
         <div className="card-title">Backup file</div>
         <div className="sub">Saves all your data as one file. Send it to WhatsApp, Drive or Gmail so you can restore after a reinstall or on a new phone.</div>
@@ -500,20 +440,6 @@ export function AccountsScreen({ ctx }: { ctx: MoreCtx }) {
       ) : (
         <button className="btn-primary" onClick={() => setShowForm(true)}>+ Add account</button>
       )}
-    </ScreenShell>
-  );
-}
-
-/* ---------- Google ---------- */
-
-export function GoogleScreen({ ctx }: { ctx: MoreCtx }) {
-  return (
-    <ScreenShell title="Google account" back={ctx.back}>
-      <div className="card">
-        <div className="card-title">No Google setup needed</div>
-        <div className="sub">Your Gmail account is already on this phone. This app reads new bank emails from the Gmail app's notifications, so there is no sign-in, no client ID and no API key.</div>
-        <div className="sub" style={{ marginTop: 8 }}>Turn it on in More → Email auto-sync (notification access), and SMS in More → Add from bank SMS.</div>
-      </div>
     </ScreenShell>
   );
 }

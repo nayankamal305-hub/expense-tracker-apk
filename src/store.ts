@@ -8,6 +8,7 @@ import {
 } from './types';
 
 const KEY = 'et_data_v1';
+export const WEB_CLIENT_ID = '905882545783-ncuv2ub0oo170bmmiq37m87uhlb0qksg.apps.googleusercontent.com';
 
 export function uid(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -56,7 +57,9 @@ export function emptyDB(): DB {
     lastSyncResult: null,
     lastBackup: null,
     lastBackupResult: null,
-    googleClientId: '',
+    googleClientId: WEB_CLIENT_ID,
+    gmailAccounts: [],
+    groups: [],
   };
 }
 
@@ -66,7 +69,7 @@ export function loadDB(): DB {
     if (!raw) return emptyDB();
     const db = JSON.parse(raw) as DB;
     if (!db || db.v !== 1) return emptyDB();
-    return db;
+    return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [] };
   } catch {
     return emptyDB();
   }
@@ -237,4 +240,35 @@ export function exportCSV(txns: Txn[]): string {
     rows.push([t.date, t.kind, esc(t.merchant), esc(t.category), String(t.amount), esc(t.location || ''), esc(t.note || '')].join(','));
   }
   return rows.join('\n');
+}
+
+export function fmtTime(t?: string): string {
+  if (!t) return '';
+  const [h, m] = t.split(':').map(Number);
+  if (isNaN(h)) return '';
+  const ap = h >= 12 ? 'PM' : 'AM';
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${ap}`;
+}
+
+export function timeOf(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Category memory: remember merchant -> category so it is applied from now on. */
+export function learnRule(db: DB, merchant: string, category: string): DB {
+  const m = merchant.trim();
+  if (!m || m.length < 2) return db;
+  const i = db.rules.findIndex((r) => r.merchant.toLowerCase() === m.toLowerCase());
+  if (i >= 0) {
+    if (db.rules[i].category === category) return db;
+    const rules = db.rules.slice();
+    rules[i] = { ...rules[i], category };
+    return { ...db, rules };
+  }
+  return { ...db, rules: [...db.rules, { id: uid(), merchant: m, category }] };
+}
+
+export function budgetLimit(b: { monthlyLimit: number; months?: Record<string, number> }, monthKeyStr: string): number {
+  return b.months && b.months[monthKeyStr] != null ? b.months[monthKeyStr] : b.monthlyLimit;
 }

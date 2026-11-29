@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   DB,
   Txn,
@@ -21,6 +21,8 @@ import {
   exportCSV,
   parseDate,
   toDateStr,
+  fmtTime,
+  budgetLimit,
 } from './store';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -32,6 +34,7 @@ export interface Ctx {
   openReview: () => void;
   openScreen: (s: string) => void;
   editTxn: (t: Txn) => void;
+  openDetail: (t: Txn) => void;
   deleteTxn: (id: string) => void;
 }
 
@@ -84,7 +87,7 @@ export function Donut({ segments, total, centerLabel }: { segments: { label: str
   );
 }
 
-export function TxnRow({ t, db, onEdit, onDelete }: { t: Txn; db: DB; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
+export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn; db: DB; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
   const color = categoryColor(db, t.category);
   return (
     <div className="txn-row" onClick={() => onEdit(t)}>
@@ -97,7 +100,7 @@ export function TxnRow({ t, db, onEdit, onDelete }: { t: Txn; db: DB; onEdit: (t
           </span>
         </div>
         <div className="txn-meta">
-          {t.category} · {t.date.slice(5)}
+          {t.category} · {t.date.slice(5)}{t.time ? ` · ${fmtTime(t.time)}` : ''}
           {t.location ? ` · 📍 ${t.location}` : ''}
           {t.splits && t.splits.length > 0 ? ' · 👥 split' : ''}
           {t.receipt ? ' · 🧾' : ''}
@@ -106,7 +109,7 @@ export function TxnRow({ t, db, onEdit, onDelete }: { t: Txn; db: DB; onEdit: (t
       <button className="icon-btn" onClick={(e) => { e.stopPropagation(); onDelete(t.id); }} aria-label="Delete">✕</button>
     </div>
   );
-}
+});
 
 /* ---------- Home ---------- */
 
@@ -194,7 +197,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       {recent.length === 0 ? (
         <div className="empty">No transactions yet. Tap + to add your first expense, or sync from bank SMS / email.</div>
       ) : (
-        recent.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.editTxn} onDelete={ctx.deleteTxn} />)
+        recent.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.openDetail} onDelete={ctx.deleteTxn} />)
       )}
     </div>
   );
@@ -279,7 +282,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
 
   const budgets = db.budgets.map((b) => {
     const spent = tx.filter((t) => t.category === b.category).reduce((a, t) => a + t.amount, 0);
-    const scaled = b.monthlyLimit * months;
+    const scaled = period === 'month' ? budgetLimit(b, monthKey(anchor)) : (() => { let tot = 0; const sd = parseDate(s); for (let i = 0; i < months; i++) tot += budgetLimit(b, monthKey(toDateStr(new Date(sd.getFullYear(), sd.getMonth() + i, 1)))); return tot; })();
     return { ...b, spent, scaled, pct: scaled > 0 ? Math.round((spent / scaled) * 100) : 0 };
   });
   const customBudgets = db.customCategories
@@ -388,17 +391,21 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
                 key={c.name}
                 className="chip"
                 onClick={() => {
-                  const v = prompt(`Monthly budget for ${c.name} (₹)`, cur ? String(cur.monthlyLimit) : '');
+                  const mk = monthKey(anchor);
+                  const v = prompt(`Budget for ${c.name} (₹). Leave empty to remove.`, cur ? String(budgetLimit(cur, mk)) : '');
                   if (v === null) return;
                   const n = parseFloat(v.replace(/[₹,\s]/g, ''));
+                  const thisMonthOnly = !isNaN(n) && n > 0 && !!cur && !confirm(`Set ₹${n} for EVERY month?\nOK = every month\nCancel = only ${periodLabel('month', anchor)}`);
                   ctx.update((d) => {
-                    const budgets = d.budgets.filter((b) => b.category !== c.name);
-                    if (!isNaN(n) && n > 0) budgets.push({ category: c.name, monthlyLimit: n });
-                    return { ...d, budgets };
+                    const old = d.budgets.find((b) => b.category === c.name);
+                    const rest = d.budgets.filter((b) => b.category !== c.name);
+                    if (isNaN(n) || n <= 0) return { ...d, budgets: rest };
+                    if (thisMonthOnly && old) return { ...d, budgets: [...rest, { ...old, months: { ...(old.months || {}), [mk]: n } }] };
+                    return { ...d, budgets: [...rest, { category: c.name, monthlyLimit: n, months: old?.months }] };
                   });
                 }}
               >
-                {c.name}{cur ? ` · ₹${cur.monthlyLimit}` : ' +'}
+                {c.name}{cur ? ` · ₹${budgetLimit(cur, monthKey(anchor))}` : ' +'}
               </button>
             );
           })}
@@ -501,6 +508,7 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
   const [anchor, setAnchor] = useState(todayStr());
   const [query, setQuery] = useState('');
   const [day, setDay] = useState<string | null>(null);
+  const [limit, setLimit] = useState(60);
 
   const [s, e] = periodRange(period, anchor, db);
   let tx = txnsInRange(db, s, e);
@@ -509,7 +517,7 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
     const q = query.toLowerCase();
     tx = tx.filter((t) => t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.location || '').toLowerCase().includes(q));
   }
-  tx = [...tx].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  tx = [...tx].sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || b.createdAt - a.createdAt);
   const spent = tx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
   const income = tx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
 
@@ -594,7 +602,10 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
       {tx.length === 0 ? (
         <div className="empty">No transactions in this range.</div>
       ) : (
-        tx.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.editTxn} onDelete={ctx.deleteTxn} />)
+        <>
+          {tx.slice(0, limit).map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.openDetail} onDelete={ctx.deleteTxn} />)}
+          {tx.length > limit && <button className="btn-small btn-wide" onClick={() => setLimit(limit + 100)}>Show more ({tx.length - limit} left)</button>}
+        </>
       )}
     </div>
   );
@@ -674,10 +685,11 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '💬 Add from bank SMS', sub: 'Paste an SMS, or read your phone inbox', screen: 'sms' },
     { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'accounts' },
+    { label: '👥 Friends & settle up', sub: 'Who owes you from splits', screen: 'friends' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
-    { label: '🔐 Google account', sub: 'Gmail auto-read needs no sign-in or API key', screen: 'google' },
+    { label: '🔐 Google account', sub: 'Sign in, Gmail accounts to read, Drive backup', screen: 'google' },
   ];
   return (
     <div className="screen">
@@ -691,7 +703,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.3. Data stays on this phone. Bank SMS and Gmail bank alerts (via notification access) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.4. Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

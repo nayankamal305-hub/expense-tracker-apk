@@ -1,6 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
+import { timeOf } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
 
 interface RawMsg { source: string; sender: string; title?: string; body: string; ts: number }
@@ -30,7 +31,7 @@ export async function notifAccess(): Promise<boolean> {
   try { return !!(await SmsInbox.notifAccess()).enabled; } catch { return false; }
 }
 
-function sameTxn(a: { amount: number; date: string; merchant: string }, b: { amount: number; date: string; merchant: string }) {
+export function sameTxn(a: { amount: number; date: string; merchant: string }, b: { amount: number; date: string; merchant: string }) {
   return a.date === b.date && Math.abs(a.amount - b.amount) < 0.01 &&
     (a.merchant.toLowerCase() === b.merchant.toLowerCase() || a.merchant.startsWith('Bank ') || b.merchant.startsWith('Bank '));
 }
@@ -73,7 +74,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
     if (known.some((k) => k.raw === p.raw || sameTxn(k, p))) continue;
-    const it = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns);
+    const it = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? `Gmail notification (${m.sender || 'Gmail'})` : `SMS from ${m.sender || 'unknown'}` });
     items.push(it);
     known.push(it);
   }

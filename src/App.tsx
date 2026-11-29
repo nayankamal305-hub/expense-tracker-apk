@@ -10,8 +10,13 @@ import {
   ruleCategory,
   allCategories,
   categoryColor,
+  learnRule,
+  timeOf,
 } from './store';
 import { guessCategory } from './parse';
+import { App as CapApp } from '@capacitor/app';
+import { TxnDetail, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
+import { syncGmailAccount, getLoginEmail, tokenState } from './google';
 import { autoSync } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
@@ -22,7 +27,6 @@ import {
   RulesScreen,
   RecurringScreen,
   AccountsScreen,
-  GoogleScreen,
   captureLocation,
   captureReceipt,
 } from './moreScreens';
@@ -38,6 +42,7 @@ export default function App() {
   const [editing, setEditing] = useState<Txn | null>(null);
   const [showReview, setShowReview] = useState(false);
   const [undo, setUndo] = useState<Txn | null>(null);
+  const [detail, setDetail] = useState<Txn | null>(null);
   const dbRef = useRef(db);
   dbRef.current = db;
 
@@ -48,6 +53,37 @@ export default function App() {
   }, [db]);
 
   const update = (fn: (db: DB) => DB) => setDb((prev) => fn(prev));
+
+  // Hardware back: close the top sheet/dialog, then a sub-screen, then go to Home; exit only from Home.
+  useBack(screen !== null, () => setScreen(null));
+  useBack(screen === null && tab !== 'home', () => setTab('home'));
+  useEffect(() => {
+    let h: { remove: () => void } | null = null;
+    CapApp.addListener('backButton', () => { if (!handleBack()) CapApp.exitApp(); }).then((x) => { h = x; }).catch(() => {});
+    return () => { h?.remove(); };
+  }, []);
+
+  // Gmail API sync (all signed-in accounts) every 5 minutes
+  useEffect(() => {
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const login = await getLoginEmail();
+        const accts = [...new Set([...(login ? [login] : []), ...dbRef.current.gmailAccounts])];
+        for (const acc of accts) {
+          if ((await tokenState(acc)) !== 'ok') continue;
+          const r = await syncGmailAccount(dbRef.current, acc);
+          if (r.items.length) setDb((d) => ({ ...d, review: [...r.items.filter((i) => !d.review.some((x) => x.raw === i.raw)), ...d.review], lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.items.length} new from ${acc}` }));
+        }
+      } catch { /* ignore */ }
+      busy = false;
+    };
+    const first = setTimeout(run, 4000);
+    const t = setInterval(run, 300000);
+    return () => { clearTimeout(first); clearInterval(t); };
+  }, []);
 
   // Automatic sync: on open, when the app comes back to the front, and every 20 s while open.
   useEffect(() => {
@@ -85,6 +121,7 @@ export default function App() {
       setScreen(s);
     },
     editTxn: (t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); },
+    openDetail: (t) => setDetail(t),
     deleteTxn: (id) => {
       const gone = db.txns.find((t) => t.id === id);
       if (!gone) return;
@@ -94,7 +131,7 @@ export default function App() {
     },
   };
 
-  const moreCtx = { db, update, back: () => setScreen(null) };
+  const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google') };
 
   return (
     <div className="app">
@@ -112,6 +149,7 @@ export default function App() {
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}
       {screen === 'accounts' && <AccountsScreen ctx={moreCtx} />}
       {screen === 'google' && <GoogleScreen ctx={moreCtx} />}
+      {screen === 'friends' && <FriendsScreen ctx={moreCtx} />}
 
       <nav className="bottom-nav">
         <button className={tab === 'home' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('home'); setScreen(null); }}>🏠<span>Home</span></button>
@@ -138,6 +176,8 @@ export default function App() {
         </div>
       )}
 
+      {detail && <TxnDetail t={detail} db={db} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
+
       {showReview && <ReviewQueue db={db} update={update} close={() => setShowReview(false)} />}
     </div>
   );
@@ -155,9 +195,8 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
   const [location, setLocation] = useState(editing?.location || '');
   const [locBusy, setLocBusy] = useState(false);
   const [splits, setSplits] = useState<SplitShare[]>(editing?.splits || []);
-  const [splitName, setSplitName] = useState('');
   const [receipt, setReceipt] = useState<string | undefined>(editing?.receipt);
-  const [autoRule, setAutoRule] = useState(false);
+  useBack(true, close);
   const [repeat, setRepeat] = useState<'none' | 'monthly' | 'weekly' | 'yearly'>('none');
   const [msg, setMsg] = useState('');
 
@@ -175,16 +214,6 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
       if (rc && cats.includes(rc)) setCategory(rc);
     }
   }, [merchant]);
-
-  function addSplit() {
-    if (!splitName.trim()) return;
-    const n = parseFloat(amount.replace(/[₹,\s]/g, ''));
-    const total = isNaN(n) ? 0 : n;
-    const count = splits.length + 1;
-    const share = total > 0 ? Math.round((total / (count + 1)) * 100) / 100 : 0;
-    setSplits([...splits, { name: splitName.trim(), share, settled: false }]);
-    setSplitName('');
-  }
 
   async function useMyLocation() {
     setLocBusy(true);
@@ -218,6 +247,9 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
       location: location.trim() || undefined,
       splits: splits.length > 0 ? splits : undefined,
       receipt,
+      time: editing?.time || prefill?.time || timeOf(Date.now()),
+      orig: editing?.orig,
+      origFrom: editing?.origFrom,
       source: editing?.source || 'manual',
       createdAt: editing?.createdAt || Date.now(),
     };
@@ -225,10 +257,7 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
       let next = { ...d };
       if (editing) next.txns = d.txns.map((t) => (t.id === editing.id ? txn : t));
       else next.txns = [txn, ...d.txns];
-      if (autoRule && merchant.trim()) {
-        const exists = d.rules.some((r) => r.merchant.toLowerCase() === merchant.trim().toLowerCase());
-        if (!exists) next.rules = [...d.rules, { id: uid(), merchant: merchant.trim(), category }];
-      }
+      if (kind === 'expense' && merchant.trim()) next = learnRule(next, merchant, category); // category memory
       if (repeat !== 'none' && !editing) {
         const dom = Math.min(28, Number(date.slice(8)));
         const dd = new Date(date + 'T00:00:00');
@@ -256,10 +285,7 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
         <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
           {cats.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <label className="check-row">
-          <input type="checkbox" checked={autoRule} onChange={(e) => setAutoRule(e.target.checked)} />
-          Always file {merchant.trim() || 'this shop'} under {category}
-        </label>
+        <div className="sub" style={{ margin: '-4px 0 8px' }}>Remembered: {merchant.trim() || 'this shop'} will always go under {category} from now on.</div>
         <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         <div style={{ display: 'flex', gap: 6 }}>
           <input className="input" style={{ flex: 1 }} placeholder="Location (optional)" value={location} onChange={(e) => setLocation(e.target.value)} />
@@ -267,23 +293,7 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
         </div>
         <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
 
-        <div className="card" style={{ margin: '8px 0' }}>
-          <div className="card-title">👥 Split this {kind === 'expense' ? 'expense' : 'income'}</div>
-          {splits.length === 0 && <div className="sub">Split with friends — add people and their share.</div>}
-          {splits.map((s, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
-              <span>{s.name} — {fmtINR(s.share)} {s.settled ? '· settled ✓' : '· pending'}</span>
-              <span>
-                <button className="btn-small" onClick={() => setSplits(splits.map((x, j) => (j === i ? { ...x, settled: !x.settled } : x)))}>{s.settled ? 'Unsettle' : 'Settled'}</button>{' '}
-                <button className="icon-btn" onClick={() => setSplits(splits.filter((_, j) => j !== i))}>✕</button>
-              </span>
-            </div>
-          ))}
-          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-            <input className="input" style={{ flex: 1 }} placeholder="Person's name" value={splitName} onChange={(e) => setSplitName(e.target.value)} />
-            <button className="btn-small" onClick={addSplit}>Add</button>
-          </div>
-        </div>
+        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[₹,\s]/g, '')) || 0} splits={splits} setSplits={setSplits} />
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn-small" onClick={attachReceipt}>🧾 {receipt ? 'Change receipt photo' : 'Add receipt photo'}</button>
@@ -310,6 +320,7 @@ function AddSheet({ db, update, prefill, editing, close }: { db: DB; update: (fn
 /* ---------- Review queue ---------- */
 
 function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => DB) => void; close: () => void }) {
+  useBack(true, close);
   const [cats, setCats] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState('');
 
@@ -324,10 +335,17 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
       merchant: item.merchant,
       category,
       date: item.date,
+      time: item.time,
+      orig: item.orig,
+      origFrom: item.origFrom,
       source: item.source,
       createdAt: Date.now(),
     };
-    update((d) => ({ ...d, txns: [txn, ...d.txns], review: d.review.filter((r) => r.id !== id) }));
+    update((d) => {
+      let n = { ...d, txns: [txn, ...d.txns], review: d.review.filter((r) => r.id !== id) };
+      if (category !== item.category && item.kind === 'expense') n = learnRule(n, item.merchant, category);
+      return n;
+    });
   }
 
   function confirmAll() {
@@ -340,10 +358,17 @@ function ReviewQueue({ db, update, close }: { db: DB; update: (fn: (db: DB) => D
       merchant: item.merchant,
       category: cats[item.id] || ruleCategory(db, item.merchant) || item.category,
       date: item.date,
+      time: item.time,
+      orig: item.orig,
+      origFrom: item.origFrom,
       source: item.source,
       createdAt: Date.now(),
     }));
-    update((d) => ({ ...d, txns: [...txns, ...d.txns], review: [] }));
+    update((d) => {
+      let n = { ...d, txns: [...txns, ...d.txns], review: [] as typeof d.review };
+      for (const item of fresh) { const c = cats[item.id]; if (c && c !== item.category && item.kind === 'expense') n = learnRule(n, item.merchant, c); }
+      return n;
+    });
     setMsg(`Confirmed ${txns.length} transactions into the ledger.${dupes ? ` Skipped ${dupes} possible duplicates.` : ''}`);
   }
 

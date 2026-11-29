@@ -19,7 +19,8 @@ import org.json.JSONArray;
 @CapacitorPlugin(
     name = "SmsInbox",
     permissions = {
-        @Permission(alias = "sms", strings = { Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS })
+        @Permission(alias = "sms", strings = { Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS }),
+        @Permission(alias = "contacts", strings = { Manifest.permission.READ_CONTACTS })
     }
 )
 public class SmsInboxPlugin extends Plugin {
@@ -58,6 +59,43 @@ public class SmsInboxPlugin extends Plugin {
         }
         JSObject res = new JSObject();
         res.put("messages", out);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getContacts(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED) {
+            call.reject("NO_PERMISSION");
+            return;
+        }
+        JSArray out = new JSArray();
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[] {
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER },
+                null, null,
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE NOCASE ASC");
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            while (c != null && c.moveToNext() && out.length() < 5000) {
+                String name = c.getString(0);
+                String num = c.getString(1);
+                if (name == null || !seen.add(name.toLowerCase())) continue;
+                JSObject o = new JSObject();
+                o.put("name", name);
+                o.put("phone", num == null ? "" : num);
+                out.put(o);
+            }
+        } catch (Exception e) {
+            call.reject("READ_FAILED: " + e.getMessage());
+            return;
+        } finally {
+            if (c != null) c.close();
+        }
+        JSObject res = new JSObject();
+        res.put("contacts", out);
         call.resolve(res);
     }
 

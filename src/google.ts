@@ -1,6 +1,8 @@
 import { Preferences } from '@capacitor/preferences';
 import { parseBankSMS, toReviewItem } from './parse';
-import { DB, Txn } from './types';
+import { DB, ReviewItem } from './types';
+import { WEB_CLIENT_ID, timeOf, toDateStr } from './store';
+import { sameTxn } from './autosync';
 
 export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -9,152 +11,164 @@ export const GMAIL_SCOPES = [
   'email',
 ];
 
-const PREF_TOKEN = 'google_access_token';
-const PREF_EMAIL = 'google_email';
+const PREF_ACCOUNTS = 'google_accounts_v2'; // { [email]: { token, exp } }
+const PREF_LOGIN = 'google_login_email';
+const PREF_LAST = 'gmail_last_v2'; // { [email]: epochMs }
 
-export const GOOGLE_SETUP_STEPS = [
-  '1. Open Google Cloud Console (console.cloud.google.com) and create a free project (or use an existing one).',
-  '2. Enable the Gmail API and Google Drive API for that project (APIs & Services > Library).',
-  '3. Go to APIs & Services > Credentials > Create Credentials > OAuth client ID.',
-  '4. Create a WEB application client — copy its Client ID and paste it in this app (More > Google account > Client ID).',
-  '5. In the same project create an ANDROID client: package name com.aryavarta.expensetracker, SHA-1 of the signing key (debug keystore for this test APK).',
-  '6. Then tap "Sign in with Google" here — Gmail sync and Drive backup will work. Google Sign-In is 100% free.',
-];
+interface Stored { token: string; exp: number }
 
-export async function getStoredToken(): Promise<string | null> {
-  const r = await Preferences.get({ key: PREF_TOKEN });
+async function readJSON<T>(key: string, def: T): Promise<T> {
+  try { const r = await Preferences.get({ key }); return r.value ? JSON.parse(r.value) : def; } catch { return def; }
+}
+async function writeJSON(key: string, v: unknown) { await Preferences.set({ key, value: JSON.stringify(v) }); }
+
+export async function getLoginEmail(): Promise<string | null> {
+  const r = await Preferences.get({ key: PREF_LOGIN });
   return r.value || null;
 }
 
-export async function getStoredEmail(): Promise<string | null> {
-  const r = await Preferences.get({ key: PREF_EMAIL });
-  return r.value || null;
+export async function tokenState(email: string): Promise<'ok' | 'expired' | 'none'> {
+  const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+  const s = a[email.toLowerCase()];
+  if (!s) return 'none';
+  return s.exp > Date.now() + 60000 ? 'ok' : 'expired';
 }
 
-export async function signInWithGoogle(clientId: string): Promise<{ email: string; accessToken: string }> {
-  if (!clientId) throw new Error('NO_CLIENT_ID');
+async function getToken(email: string): Promise<string | null> {
+  const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+  const s = a[email.toLowerCase()];
+  return s && s.exp > Date.now() + 30000 ? s.token : null;
+}
+
+/** Opens Google's own account chooser + consent screen. No keys are ever typed in the app. */
+export async function googleSignIn(forceChooser: boolean): Promise<{ email: string; token: string }> {
   const { GoogleSignIn } = await import('@capawesome/capacitor-google-sign-in');
-  await GoogleSignIn.initialize({ clientId, scopes: GMAIL_SCOPES });
-  const res = await GoogleSignIn.signIn();
+  await GoogleSignIn.initialize({ clientId: WEB_CLIENT_ID, scopes: GMAIL_SCOPES });
+  if (forceChooser) { try { await GoogleSignIn.signOut(); } catch { /* ignore */ } }
+  const res: any = await GoogleSignIn.signIn();
   if (!res.accessToken) throw new Error('NO_ACCESS_TOKEN');
-  await Preferences.set({ key: PREF_TOKEN, value: res.accessToken });
-  if (res.email) await Preferences.set({ key: PREF_EMAIL, value: res.email });
-  return { email: res.email || '', accessToken: res.accessToken };
+  const email = String(res.email || '').toLowerCase();
+  if (!email) throw new Error('NO_EMAIL');
+  const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+  a[email] = { token: res.accessToken, exp: Date.now() + 55 * 60 * 1000 };
+  await writeJSON(PREF_ACCOUNTS, a);
+  return { email, token: res.accessToken };
 }
 
-export async function signOutGoogle(): Promise<void> {
-  try {
-    const { GoogleSignIn } = await import('@capawesome/capacitor-google-sign-in');
-    await GoogleSignIn.signOut();
-  } catch {
-    // ignore
-  }
-  await Preferences.remove({ key: PREF_TOKEN });
-  await Preferences.remove({ key: PREF_EMAIL });
+/** Login = the backup account. One only. */
+export async function loginWithGoogle(): Promise<string> {
+  const r = await googleSignIn(true);
+  await Preferences.set({ key: PREF_LOGIN, value: r.email });
+  return r.email;
 }
 
-async function gmailFetch(token: string, path: string): Promise<any> {
-  const res = await fetch(`https://gmail.googleapis.com/gmail/v1${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(`Gmail API ${res.status}: ${t.slice(0, 200)}`);
-  }
+export async function logoutGoogle(): Promise<void> {
+  try { const { GoogleSignIn } = await import('@capawesome/capacitor-google-sign-in'); await GoogleSignIn.signOut(); } catch { /* ignore */ }
+  await Preferences.remove({ key: PREF_LOGIN });
+}
+
+async function api(token: string, url: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers || {}) } });
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (!res.ok) throw new Error(`Google API ${res.status}: ${(await res.text()).slice(0, 160)}`);
   return res.json();
 }
 
-/** Read bank emails and return parsed transactions (review queue, never direct to ledger). */
-export async function syncGmail(db: DB): Promise<{ read: number; found: number; items: ReturnType<typeof toReviewItem>[] }> {
-  const token = await getStoredToken();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+function b64(s: string): string {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  try { return decodeURIComponent(escape(bin)); } catch { return bin; }
+}
+
+function bodyOf(payload: any): string {
+  let plain = '';
+  let html = '';
+  const walk = (p: any) => {
+    if (!p) return;
+    if (p.mimeType === 'text/plain' && p.body?.data && !plain) plain = b64(p.body.data);
+    else if (p.mimeType === 'text/html' && p.body?.data && !html) html = b64(p.body.data);
+    for (const c of p.parts || []) walk(c);
+  };
+  walk(payload);
+  if (!plain && payload?.body?.data) plain = b64(payload.body.data);
+  if (plain) return plain;
+  return html.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+
+export interface GmailResult { email: string; read: number; found: number; items: ReviewItem[]; error?: string }
+
+/** Read bank transaction emails of ONE signed-in account straight from the Gmail API. */
+export async function syncGmailAccount(db: DB, email: string, days?: number): Promise<GmailResult> {
+  const token = await getToken(email);
+  if (!token) return { email, read: 0, found: 0, items: [], error: 'SIGN_IN_NEEDED' };
+  const last = await readJSON<Record<string, number>>(PREF_LAST, {});
+  const sinceMs = days ? Date.now() - days * 86400000 : last[email] ? last[email] - 3600000 : Date.now() - 30 * 86400000;
   const senders = db.emailSenders.map((s) => `from:${s}`).join(' OR ');
-  const q = encodeURIComponent(`(${senders}) newer_than:30d`);
-  const list = await gmailFetch(token, `/users/me/messages?q=${q}&maxResults=25`);
-  const ids: string[] = (list.messages || []).map((m: any) => m.id);
+  const q = `(${senders} OR subject:(debited OR credited OR transaction OR UPI)) after:${Math.floor(sinceMs / 1000)}`;
+  const items: ReviewItem[] = [];
   let read = 0;
-  const items: ReturnType<typeof toReviewItem>[] = [];
-  for (const id of ids) {
-    try {
-      const msg = await gmailFetch(token, `/users/me/messages/${id}?format=full`);
-      read++;
-      const snippet: string = msg.snippet || '';
-      const parts: any[] = msg.payload?.parts || [];
-      let bodyText = snippet;
-      for (const p of parts) {
-        if (p.mimeType === 'text/plain' && p.body?.data) {
-          bodyText = atob(p.body.data.replace(/-/g, '+').replace(/_/g, '/'));
-          break;
-        }
-      }
-      const parsed = parseBankSMS(bodyText);
-      if (parsed) items.push(toReviewItem(parsed, 'email', db.txns));
-    } catch {
-      // skip one bad message
-    }
-  }
-  return { read, found: items.length, items };
-}
-
-async function driveFetch(token: string, path: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(`https://www.googleapis.com${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, ...(init?.headers || {}) },
-  });
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(`Drive API ${res.status}: ${t.slice(0, 200)}`);
-  }
-  return res.json();
-}
-
-/** Upload backup JSON to the app's hidden appDataFolder on Google Drive. */
-export async function backupToDrive(db: DB): Promise<string> {
-  const token = await getStoredToken();
-  if (!token) throw new Error('NOT_SIGNED_IN');
-  const payload = JSON.stringify(db, null, 2);
-  const boundary = '-------expense-tracker-backup';
-  const metadata = { name: 'expense-tracker-backup.json', parents: ['appDataFolder'] };
-  const body =
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n--${boundary}--`;
-  // Replace an existing backup first (search by name in appDataFolder)
   try {
-    const existing = await driveFetch(
-      token,
-      `/drive/v3/files?q=${encodeURIComponent("name='expense-tracker-backup.json' and 'appDataFolder' in parents")}&spaces=appDataFolder&fields=files(id)`
-    );
-    for (const f of existing.files || []) {
-      await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
+    const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 60}`);
+    const ids: string[] = (list.messages || []).map((m: any) => m.id);
+    const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
+    for (const id of ids) {
+      try {
+        const msg = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`);
+        read++;
+        const text = bodyOf(msg.payload) || msg.snippet || '';
+        const subj = (msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '';
+        const p = parseBankSMS(`${subj}. ${text}`);
+        if (!p) continue;
+        const ts = Number(msg.internalDate) || Date.now();
+        p.date = toDateStr(new Date(ts));
+        if (known.some((k) => k.raw === p.raw || sameTxn(k, p))) continue;
+        const it = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
+        items.push(it);
+        known.push(it);
+      } catch (e: any) {
+        if (String(e?.message) === 'TOKEN_EXPIRED') throw e;
+      }
     }
-  } catch {
-    // ignore search failure, upload anyway
+    last[email] = Date.now();
+    await writeJSON(PREF_LAST, last);
+  } catch (e: any) {
+    return { email, read, found: items.length, items, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
   }
-  const up = await driveFetch(token, '/upload/drive/v3/files?uploadType=multipart', {
-    method: 'POST',
-    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-    body,
+  return { email, read, found: items.length, items };
+}
+
+const BACKUP_NAME = 'expense-tracker-backup.json';
+const Q = encodeURIComponent(`name='${BACKUP_NAME}' and 'appDataFolder' in parents`);
+
+async function loginToken(): Promise<string> {
+  const email = await getLoginEmail();
+  if (!email) throw new Error('NOT_SIGNED_IN');
+  const t = await getToken(email);
+  if (!t) throw new Error('SIGN_IN_NEEDED');
+  return t;
+}
+
+/** Backup to the login account's hidden Drive app folder (one file, replaced each time). */
+export async function backupToDrive(db: DB): Promise<string> {
+  const token = await loginToken();
+  const boundary = 'expense_tracker_backup_boundary';
+  const metadata = { name: BACKUP_NAME, parents: ['appDataFolder'] };
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(db)}\r\n--${boundary}--`;
+  const ex = await api(token, `https://www.googleapis.com/drive/v3/files?q=${Q}&spaces=appDataFolder&fields=files(id)`);
+  const up = await api(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+    method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body,
   });
+  for (const f of ex.files || []) {
+    try { await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }); } catch { /* ignore */ }
+  }
   return up.id as string;
 }
 
-/** Download the latest backup JSON from appDataFolder. Returns null if none exists. */
 export async function restoreFromDrive(): Promise<DB | null> {
-  const token = await getStoredToken();
-  if (!token) throw new Error('NOT_SIGNED_IN');
-  const found = await driveFetch(
-    token,
-    `/drive/v3/files?q=${encodeURIComponent("name='expense-tracker-backup.json' and 'appDataFolder' in parents")}&spaces=appDataFolder&fields=files(id,modifiedTime)&orderBy=modifiedTime desc&pageSize=1`
-  );
+  const token = await loginToken();
+  const found = await api(token, `https://www.googleapis.com/drive/v3/files?q=${Q}&spaces=appDataFolder&fields=files(id,modifiedTime)&orderBy=modifiedTime desc&pageSize=1`);
   const file = (found.files || [])[0];
   if (!file) return null;
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(`Drive download ${res.status}`);
-  const json = await res.json();
+  const json = await api(token, `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`);
   if (!json || json.v !== 1 || !Array.isArray(json.txns)) throw new Error('INVALID_BACKUP');
   return json as DB;
 }

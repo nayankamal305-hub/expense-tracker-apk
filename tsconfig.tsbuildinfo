@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/autosync.ts","./src/google.ts","./src/main.tsx","./src/moreScreens.tsx","./src/parse.ts","./src/screens.tsx","./src/store.ts","./src/types.ts","./src/vite-env.d.ts"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/autosync.ts","./src/extra.tsx","./src/google.ts","./src/main.tsx","./src/moreScreens.tsx","./src/parse.ts","./src/screens.tsx","./src/store.ts","./src/types.ts","./src/vite-env.d.ts"],"version":"5.9.3"}

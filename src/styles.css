@@ -129,3 +129,23 @@ svg circle[stroke-dasharray] { transition: stroke-dasharray .8s ease; }
 
 .btn-small { white-space: normal; text-align: center; }
 .btn-wide { display: block; width: 100%; margin-top: 8px; }
+
+/* v1.4 smoothness: no entrance animations on lists, no blur, cheap shadows */
+.card, .txn-row, .menu-item { animation: none !important; }
+.sheet-backdrop, .bottom-nav { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.sheet-backdrop { animation: none !important; }
+.sheet { animation: slideup .18s ease-out !important; }
+.screen { animation: none !important; }
+.review-banner { animation: none !important; }
+.bar, .ring > div { animation: none !important; }
+.card { box-shadow: none !important; }
+.btn-primary { box-shadow: none !important; }
+.txn-row { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+html, body { overscroll-behavior: none; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; border-bottom: 1px solid #1e2420; }
+.kv:last-child { border-bottom: 0; }
+.kv span { color: #9aa5a0; } .kv b { text-align: right; word-break: break-word; }
+.orig { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; background: #0d100e; border: 1px solid #222a25; border-radius: 10px; padding: 10px; max-height: 38vh; overflow-y: auto; }
+.dotc { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: middle; }
+.split-row { display: flex; gap: 8px; align-items: center; padding: 5px 0; font-size: 14px; }
+.btn-wide { width: 100%; margin-top: 8px; }
