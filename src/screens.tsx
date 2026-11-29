@@ -1,0 +1,685 @@
+import { useMemo, useState } from 'react';
+import {
+  DB,
+  Txn,
+  Period,
+  CustomCategory,
+} from './types';
+import {
+  fmtINR,
+  todayStr,
+  periodRange,
+  periodMonths,
+  periodLabel,
+  shiftPeriod,
+  txnsInRange,
+  buildSummary,
+  monthKey,
+  prevMonthKey,
+  categoryColor,
+  allCategories,
+  exportCSV,
+  parseDate,
+  toDateStr,
+} from './store';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
+export interface Ctx {
+  db: DB;
+  update: (fn: (db: DB) => DB) => void;
+  openAdd: (prefill?: Partial<Txn>) => void;
+  openReview: () => void;
+  openScreen: (s: string) => void;
+  editTxn: (t: Txn) => void;
+  deleteTxn: (id: string) => void;
+}
+
+/* ---------- shared bits ---------- */
+
+export function Donut({ segments, total, centerLabel }: { segments: { label: string; value: number; color: string }[]; total: number; centerLabel: string }) {
+  const r = 70;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+      <svg width="170" height="170" viewBox="0 0 170 170">
+        <circle cx="85" cy="85" r={r} fill="none" stroke="#1e1e1e" strokeWidth="18" />
+        {segments.map((s, i) => {
+          if (total <= 0 || s.value <= 0) return null;
+          const frac = s.value / total;
+          const dash = frac * c;
+          const el = (
+            <circle
+              key={i}
+              cx="85"
+              cy="85"
+              r={r}
+              fill="none"
+              stroke={s.color}
+              strokeWidth="18"
+              strokeDasharray={`${dash} ${c - dash}`}
+              strokeDashoffset={-offset}
+              transform="rotate(-90 85 85)"
+            />
+          );
+          offset += dash;
+          return el;
+        })}
+        <text x="85" y="80" textAnchor="middle" fill="#fff" fontSize="17" fontWeight="700">{fmtINR(total)}</text>
+        <text x="85" y="100" textAnchor="middle" fill="#888" fontSize="11">{centerLabel}</text>
+      </svg>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {segments.slice(0, 5).map((s) => (
+          <div key={s.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+            <span style={{ color: '#ccc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: s.color, marginRight: 6 }} />
+              {s.label}
+            </span>
+            <span style={{ color: '#fff', fontWeight: 600 }}>{total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function TxnRow({ t, db, onEdit, onDelete }: { t: Txn; db: DB; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
+  const color = categoryColor(db, t.category);
+  return (
+    <div className="txn-row" onClick={() => onEdit(t)}>
+      <div className="txn-dot" style={{ background: color }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.merchant}</span>
+          <span style={{ fontWeight: 700, color: t.kind === 'income' ? '#2ed573' : '#fff', whiteSpace: 'nowrap' }}>
+            {t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}
+          </span>
+        </div>
+        <div className="txn-meta">
+          {t.category} · {t.date.slice(5)}
+          {t.location ? ` · 📍 ${t.location}` : ''}
+          {t.splits && t.splits.length > 0 ? ' · 👥 split' : ''}
+          {t.receipt ? ' · 🧾' : ''}
+        </div>
+      </div>
+      <button className="icon-btn" onClick={(e) => { e.stopPropagation(); onDelete(t.id); }} aria-label="Delete">✕</button>
+    </div>
+  );
+}
+
+/* ---------- Home ---------- */
+
+export function HomeScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const [query, setQuery] = useState('');
+  const mk = monthKey(todayStr());
+  const pmk = prevMonthKey(mk);
+  const thisMonth = db.txns.filter((t) => monthKey(t.date) === mk);
+  const prevMonth = db.txns.filter((t) => monthKey(t.date) === pmk);
+  const spent = thisMonth.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
+  const income = thisMonth.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
+  const prevSpent = prevMonth.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
+  const delta = prevSpent > 0 ? Math.round(((spent - prevSpent) / prevSpent) * 100) : null;
+
+  const byCat = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of thisMonth) if (t.kind === 'expense') m.set(t.category, (m.get(t.category) || 0) + t.amount);
+    return [...m.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, value]) => ({ label, value, color: categoryColor(db, label) }));
+  }, [db, mk]);
+
+  const unpaid = db.bills.filter((b) => !b.paid).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+  const recent = [...db.txns]
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+    .filter((t) => !query || t.merchant.toLowerCase().includes(query.toLowerCase()) || t.category.toLowerCase().includes(query.toLowerCase()) || (t.location || '').toLowerCase().includes(query.toLowerCase()))
+    .slice(0, 25);
+
+  return (
+    <div className="screen">
+      <div className="greet">Hi Kamal 👋</div>
+      <div className="sub">{periodLabel('month', todayStr())}</div>
+
+      <div className="card">
+        <Donut segments={byCat} total={spent} centerLabel="Spent" />
+        <div className="stat-row">
+          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#2ed573' }}>{fmtINR(income)}</div></div>
+          <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
+          <div><div className="stat-label">Saved</div><div className="stat-val" style={{ color: '#c8f542' }}>{fmtINR(income - spent)}</div></div>
+        </div>
+        {delta !== null && (
+          <div className="delta">{delta > 0 ? '▲' : '▼'} {Math.abs(delta)}% vs last month</div>
+        )}
+      </div>
+
+      {db.review.length > 0 && (
+        <button className="review-banner" onClick={ctx.openReview}>
+          📥 {db.review.length} transaction{db.review.length > 1 ? 's' : ''} waiting in Review — tap to confirm
+        </button>
+      )}
+
+      <div className="card">
+        <div className="card-title">Bills & dues</div>
+        {unpaid ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontWeight: 600 }}>{unpaid.name}</div>
+              <div className="sub">Due {unpaid.dueDate} · {fmtINR(unpaid.amount)}</div>
+            </div>
+            <button className="btn-small" onClick={() => ctx.openScreen('bills')}>View</button>
+          </div>
+        ) : (
+          <div className="sub">No dues pending 🎉</div>
+        )}
+      </div>
+
+      <input className="input" placeholder="🔍 Search transactions, shops, places…" value={query} onChange={(e) => setQuery(e.target.value)} />
+
+      <div className="section-title">Recent transactions</div>
+      {recent.length === 0 ? (
+        <div className="empty">No transactions yet. Tap + to add your first expense, or sync from bank SMS / email.</div>
+      ) : (
+        recent.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.editTxn} onDelete={ctx.deleteTxn} />)
+      )}
+    </div>
+  );
+}
+
+/* ---------- Analyse ---------- */
+
+export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const [period, setPeriod] = useState<Period>('month');
+  const [anchor, setAnchor] = useState(todayStr());
+  const [kind, setKind] = useState<'expense' | 'income'>('expense');
+  const [summary, setSummary] = useState<string | null>(null);
+  const [showCatForm, setShowCatForm] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState('#ff9f43');
+  const [newCatBudget, setNewCatBudget] = useState('');
+
+  const [s, e] = periodRange(period, anchor, db);
+  const tx = txnsInRange(db, s, e).filter((t) => t.kind === kind);
+  const total = tx.reduce((a, t) => a + t.amount, 0);
+  const months = periodMonths(period, anchor, db);
+
+  const byCat = useMemo(() => {
+    const m = new Map<string, { value: number; count: number }>();
+    for (const t of tx) {
+      const cur = m.get(t.category) || { value: 0, count: 0 };
+      cur.value += t.amount;
+      cur.count += 1;
+      m.set(t.category, cur);
+    }
+    return [...m.entries()]
+      .sort((a, b) => b[1].value - a[1].value)
+      .map(([label, v]) => ({ label, value: v.value, count: v.count, color: categoryColor(db, label) }));
+  }, [tx, db]);
+
+  const byShop = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of tx) m.set(t.merchant, (m.get(t.merchant) || 0) + t.amount);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [tx]);
+
+  // Daily bars (month) or income-vs-expense line (quarter/year/all)
+  const chart = useMemo(() => {
+    if (period === 'month') {
+      const days: { label: string; exp: number; inc: number }[] = [];
+      const d0 = parseDate(s);
+      const dim = new Date(d0.getFullYear(), d0.getMonth() + 1, 0).getDate();
+      for (let d = 1; d <= dim; d++) {
+        const ds = toDateStr(new Date(d0.getFullYear(), d0.getMonth(), d));
+        const dayTx = db.txns.filter((t) => t.date === ds);
+        days.push({
+          label: String(d),
+          exp: dayTx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0),
+          inc: dayTx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0),
+        });
+      }
+      const max = Math.max(1, ...days.map((d) => (kind === 'expense' ? d.exp : d.inc)));
+      return { type: 'bars' as const, days, max };
+    }
+    // line: one point per month in range
+    const pts: { label: string; exp: number; inc: number }[] = [];
+    const sd = parseDate(s);
+    const ed = parseDate(e);
+    let y = sd.getFullYear();
+    let m = sd.getMonth();
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    while (y < ed.getFullYear() || (y === ed.getFullYear() && m <= ed.getMonth())) {
+      const key = `${y}-${String(m + 1).padStart(2, '0')}`;
+      const mTx = db.txns.filter((t) => monthKey(t.date) === key);
+      pts.push({
+        label: monthNames[m],
+        exp: mTx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0),
+        inc: mTx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0),
+      });
+      m++;
+      if (m > 11) { m = 0; y++; }
+    }
+    const max = Math.max(1, ...pts.map((p) => Math.max(p.exp, p.inc)));
+    return { type: 'line' as const, pts, max };
+  }, [period, s, e, db, kind]);
+
+  const budgets = db.budgets.map((b) => {
+    const spent = tx.filter((t) => t.category === b.category).reduce((a, t) => a + t.amount, 0);
+    const scaled = b.monthlyLimit * months;
+    return { ...b, spent, scaled, pct: scaled > 0 ? Math.round((spent / scaled) * 100) : 0 };
+  });
+  const customBudgets = db.customCategories
+    .filter((c) => c.budget)
+    .map((c) => {
+      const spent = tx.filter((t) => t.category === c.name).reduce((a, t) => a + t.amount, 0);
+      const scaled = (c.budget || 0) * months;
+      return { category: c.name, spent, scaled, pct: scaled > 0 ? Math.round((spent / scaled) * 100) : 0 };
+    });
+
+  const upcoming = useMemo(() => {
+    const today = todayStr();
+    const in30 = toDateStr(new Date(Date.now() + 30 * 86400000));
+    const bills = db.bills.filter((b) => !b.paid && b.dueDate >= today && b.dueDate <= in30).map((b) => ({ name: b.name, amount: b.amount, date: b.dueDate, what: 'Bill' }));
+    const rec = db.recurring.filter((r) => r.active && r.nextDate >= today && r.nextDate <= in30).map((r) => ({ name: r.name, amount: r.amount, date: r.nextDate, what: 'Recurring' }));
+    return [...bills, ...rec].sort((a, b) => a.date.localeCompare(b.date));
+  }, [db]);
+
+  return (
+    <div className="screen">
+      <div className="greet">Analyse</div>
+      <div className="seg">
+        {(['month', 'quarter', 'year', 'all'] as Period[]).map((p) => (
+          <button key={p} className={period === p ? 'seg-on' : ''} onClick={() => setPeriod(p)}>{p === 'all' ? 'All time' : p[0].toUpperCase() + p.slice(1)}</button>
+        ))}
+      </div>
+      {period !== 'all' && (
+        <div className="period-nav">
+          <button onClick={() => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', -1))}>‹</button>
+          <span>{periodLabel(period, anchor)}</span>
+          <button onClick={() => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', 1))}>›</button>
+        </div>
+      )}
+      <div className="seg">
+        <button className={kind === 'expense' ? 'seg-on' : ''} onClick={() => setKind('expense')}>Expenses</button>
+        <button className={kind === 'income' ? 'seg-on' : ''} onClick={() => setKind('income')}>Income</button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">{kind === 'expense' ? 'Total spent' : 'Total income'} · {periodLabel(period, anchor)}</div>
+        <div style={{ fontSize: 28, fontWeight: 800 }}>{fmtINR(total)}</div>
+        <div className="sub">{tx.length} transaction{tx.length === 1 ? '' : 's'}</div>
+        <div style={{ marginTop: 12 }}>
+          <Donut segments={byCat} total={total} centerLabel={kind === 'expense' ? 'Spent' : 'Income'} />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">{period === 'month' ? 'Daily spending' : 'Income vs expense'}</div>
+        {chart.type === 'bars' ? (
+          <div className="bars">
+            {chart.days.map((d) => (
+              <div key={d.label} className="bar-col" title={`${d.label}: ${fmtINR(kind === 'expense' ? d.exp : d.inc)}`}>
+                <div className="bar" style={{ height: `${Math.max(2, ((kind === 'expense' ? d.exp : d.inc) / chart.max) * 90)}px`, background: kind === 'expense' ? '#ff6b81' : '#2ed573' }} />
+                <div className="bar-label">{d.label}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <svg viewBox="0 0 320 120" style={{ width: '100%' }}>
+            <line x1="0" y1="110" x2="320" y2="110" stroke="#333" />
+            {chart.pts.map((p, i) => {
+              const x = chart.pts.length === 1 ? 160 : (i / (chart.pts.length - 1)) * 300 + 10;
+              const yE = 110 - (p.exp / chart.max) * 95;
+              const yI = 110 - (p.inc / chart.max) * 95;
+              return (
+                <g key={p.label}>
+                  <circle cx={x} cy={yE} r="4" fill="#ff6b81" />
+                  <circle cx={x} cy={yI} r="4" fill="#2ed573" />
+                  {i > 0 && (
+                    <>
+                      <line x1={(chart.pts.length === 1 ? 160 : ((i - 1) / (chart.pts.length - 1)) * 300 + 10)} y1={110 - (chart.pts[i - 1].exp / chart.max) * 95} x2={x} y2={yE} stroke="#ff6b81" strokeWidth="2" />
+                      <line x1={(chart.pts.length === 1 ? 160 : ((i - 1) / (chart.pts.length - 1)) * 300 + 10)} y1={110 - (chart.pts[i - 1].inc / chart.max) * 95} x2={x} y2={yI} stroke="#2ed573" strokeWidth="2" />
+                    </>
+                  )}
+                  <text x={x} y="119" textAnchor="middle" fill="#888" fontSize="9">{p.label}</text>
+                </g>
+              );
+            })}
+          </svg>
+        )}
+        <div className="legend"><span><i style={{ background: '#ff6b81' }} /> Expense</span><span><i style={{ background: '#2ed573' }} /> Income</span></div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Budgets {months > 1 ? `(× ${months} months)` : ''}</div>
+        {budgets.length === 0 && customBudgets.length === 0 ? (
+          <div className="sub">No budgets yet — set one below or in a custom category.</div>
+        ) : (
+          [...budgets, ...customBudgets].map((b) => (
+            <div key={b.category} style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span>{b.category}</span>
+                <span>{fmtINR(b.spent)} / {fmtINR(b.scaled)} · {b.pct}%</span>
+              </div>
+              <div className="ring"><div style={{ width: `${Math.min(100, b.pct)}%`, background: b.pct > 100 ? '#ff4757' : '#c8f542' }} /></div>
+            </div>
+          ))
+        )}
+        <div className="sub" style={{ marginTop: 6 }}>Set a monthly budget per category:</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+          {allCategories(db).slice(0, 8).map((c) => {
+            const cur = db.budgets.find((b) => b.category === c.name);
+            return (
+              <button
+                key={c.name}
+                className="chip"
+                onClick={() => {
+                  const v = prompt(`Monthly budget for ${c.name} (₹)`, cur ? String(cur.monthlyLimit) : '');
+                  if (v === null) return;
+                  const n = parseFloat(v.replace(/[₹,\s]/g, ''));
+                  ctx.update((d) => {
+                    const budgets = d.budgets.filter((b) => b.category !== c.name);
+                    if (!isNaN(n) && n > 0) budgets.push({ category: c.name, monthlyLimit: n });
+                    return { ...d, budgets };
+                  });
+                }}
+              >
+                {c.name}{cur ? ` · ₹${cur.monthlyLimit}` : ' +'}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {byCat.length > 0 && (
+        <div className="card">
+          <div className="card-title">Categories</div>
+          {byCat.map((c) => (
+            <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+              <span>{c.label} <span style={{ color: '#888' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
+              <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {byShop.length > 0 && (
+        <div className="card">
+          <div className="card-title">Top shops & people</div>
+          {byShop.map(([m, v]) => (
+            <div key={m} style={{ marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span>{m}</span><span style={{ fontWeight: 600 }}>{fmtINR(v)}</span>
+              </div>
+              <div className="ring"><div style={{ width: `${Math.max(4, Math.round((v / (byShop[0]?.[1] || 1)) * 100))}%`, background: '#1e90ff' }} /></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-title">AI money summary <span className="tag">on-device</span></div>
+        {summary ? (
+          <div className="summary">{summary}</div>
+        ) : (
+          <button className="btn-primary" onClick={() => setSummary(buildSummary(db, period, anchor))}>
+            Summarise {period === 'all' ? 'all time' : `my ${period}`}
+          </button>
+        )}
+        <div className="sub" style={{ marginTop: 8 }}>Built only from your real numbers — no data leaves the phone.</div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Coming up · next 30 days</div>
+        {upcoming.length === 0 ? (
+          <div className="sub">Nothing due in the next 30 days.</div>
+        ) : (
+          upcoming.map((u, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+              <span>{u.name} <span style={{ color: '#888' }}>· {u.what} · {u.date.slice(5)}</span></span>
+              <span style={{ fontWeight: 600 }}>{fmtINR(u.amount)}</span>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-title">Your categories</div>
+        {db.customCategories.length === 0 && <div className="sub">No custom categories yet.</div>}
+        {db.customCategories.map((c: CustomCategory) => (
+          <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
+            <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: c.color, marginRight: 6 }} />{c.name}{c.budget ? ` · ₹${c.budget}/mo` : ''}</span>
+            <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, customCategories: d.customCategories.filter((x) => x.name !== c.name) }))}>✕</button>
+          </div>
+        ))}
+        {showCatForm ? (
+          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <input className="input" placeholder="Category name" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="color" value={newCatColor} onChange={(e) => setNewCatColor(e.target.value)} style={{ width: 40, height: 36, padding: 0, border: 'none', background: 'none' }} />
+              <input className="input" style={{ flex: 1 }} placeholder="Monthly budget ₹ (optional)" inputMode="numeric" value={newCatBudget} onChange={(e) => setNewCatBudget(e.target.value)} />
+            </div>
+            <button
+              className="btn-primary"
+              onClick={() => {
+                if (!newCatName.trim()) return;
+                const budget = parseFloat(newCatBudget.replace(/[₹,\s]/g, ''));
+                ctx.update((d) => ({ ...d, customCategories: [...d.customCategories, { name: newCatName.trim(), color: newCatColor, budget: isNaN(budget) ? undefined : budget }] }));
+                setNewCatName(''); setNewCatBudget(''); setShowCatForm(false);
+              }}
+            >
+              Add category
+            </button>
+          </div>
+        ) : (
+          <button className="btn-small" style={{ marginTop: 8 }} onClick={() => setShowCatForm(true)}>+ Add custom category</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- History ---------- */
+
+export function HistoryScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const [period, setPeriod] = useState<Period>('month');
+  const [anchor, setAnchor] = useState(todayStr());
+  const [query, setQuery] = useState('');
+  const [day, setDay] = useState<string | null>(null);
+
+  const [s, e] = periodRange(period, anchor, db);
+  let tx = txnsInRange(db, s, e);
+  if (day) tx = tx.filter((t) => t.date === day);
+  if (query) {
+    const q = query.toLowerCase();
+    tx = tx.filter((t) => t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.location || '').toLowerCase().includes(q));
+  }
+  tx = [...tx].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const spent = tx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
+  const income = tx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
+
+  // Calendar for the anchor month
+  const d0 = parseDate(anchor);
+  const y = d0.getFullYear();
+  const m = d0.getMonth();
+  const firstDow = (new Date(y, m, 1).getDay() + 6) % 7; // Monday-first
+  const dim = new Date(y, m + 1, 0).getDate();
+  const cells: (string | null)[] = [...Array(firstDow).fill(null)];
+  for (let d = 1; d <= dim; d++) cells.push(toDateStr(new Date(y, m, d)));
+  const daySpend = new Map<string, number>();
+  for (const t of db.txns) if (t.kind === 'expense') daySpend.set(t.date, (daySpend.get(t.date) || 0) + t.amount);
+  const maxDay = Math.max(1, ...[...daySpend.values()]);
+
+  async function downloadCSV() {
+    const csv = exportCSV(tx);
+    const fileName = `expenses-${s}-to-${e}.csv`;
+    try {
+      await Filesystem.writeFile({ path: fileName, data: btoa(unescape(encodeURIComponent(csv))), directory: Directory.Cache });
+      const uri = await Filesystem.getUri({ path: fileName, directory: Directory.Cache });
+      await Share.share({ title: 'Expense export', url: uri.uri, dialogTitle: 'Save or share CSV' });
+    } catch {
+      // Web fallback: browser download
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName;
+      a.click();
+    }
+  }
+
+  return (
+    <div className="screen">
+      <div className="greet">History</div>
+      <div className="seg">
+        {(['month', 'quarter', 'year', 'all'] as Period[]).map((p) => (
+          <button key={p} className={period === p ? 'seg-on' : ''} onClick={() => { setPeriod(p); setDay(null); }}>{p === 'all' ? 'All time' : p[0].toUpperCase() + p.slice(1)}</button>
+        ))}
+      </div>
+      {period !== 'all' && (
+        <div className="period-nav">
+          <button onClick={() => { setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', -1)); setDay(null); }}>‹</button>
+          <span>{periodLabel(period, anchor)}</span>
+          <button onClick={() => { setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', 1)); setDay(null); }}>›</button>
+        </div>
+      )}
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
+          <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: '#2ed573' }}>{fmtINR(income)}</div></div>
+          <div><div className="stat-label">Net</div><div className="stat-val" style={{ color: '#c8f542' }}>{fmtINR(income - spent)}</div></div>
+        </div>
+        <button className="btn-small" style={{ marginTop: 10 }} onClick={downloadCSV}>⬇ Export CSV ({tx.length})</button>
+      </div>
+
+      {period === 'month' && (
+        <div className="card">
+          <div className="cal-grid">
+            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <div key={i} className="cal-head">{d}</div>)}
+            {cells.map((ds, i) => {
+              if (!ds) return <div key={i} />;
+              const v = daySpend.get(ds) || 0;
+              const heat = v > 0 ? 0.15 + 0.85 * (v / maxDay) : 0;
+              return (
+                <button
+                  key={ds}
+                  className={`cal-day ${day === ds ? 'cal-day-on' : ''}`}
+                  style={{ background: v > 0 ? `rgba(200,245,66,${heat})` : '#151515', color: v > 0 && heat > 0.55 ? '#000' : '#fff' }}
+                  onClick={() => setDay(day === ds ? null : ds)}
+                >
+                  {Number(ds.slice(8))}
+                </button>
+              );
+            })}
+          </div>
+          {day && <div className="sub" style={{ marginTop: 6 }}>Showing {day} — tap again to clear.</div>}
+        </div>
+      )}
+
+      <input className="input" placeholder="🔍 Search…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {tx.length === 0 ? (
+        <div className="empty">No transactions in this range.</div>
+      ) : (
+        tx.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={ctx.editTxn} onDelete={ctx.deleteTxn} />)
+      )}
+    </div>
+  );
+}
+
+/* ---------- Bills ---------- */
+
+export function BillsScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const [name, setName] = useState('');
+  const [type, setType] = useState<'credit_card' | 'utility' | 'subscription' | 'other'>('utility');
+  const [amount, setAmount] = useState('');
+  const [due, setDue] = useState(todayStr());
+  const [showForm, setShowForm] = useState(false);
+
+  const sorted = [...db.bills].sort((a, b) => (a.paid === b.paid ? a.dueDate.localeCompare(b.dueDate) : a.paid ? 1 : -1));
+
+  return (
+    <div className="screen">
+      <div className="greet">Bills & dues</div>
+      {sorted.length === 0 && <div className="empty">No bills yet. Add a credit-card, electricity, DTH, gas, mobile or subscription bill.</div>}
+      {sorted.map((b) => (
+        <div key={b.id} className="card" style={{ opacity: b.paid ? 0.55 : 1 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontWeight: 700 }}>{b.name}</div>
+              <div className="sub">{b.type.replace('_', ' ')} · Due {b.dueDate} · {fmtINR(b.amount)}</div>
+            </div>
+            <button
+              className={b.paid ? 'btn-small' : 'btn-primary'}
+              onClick={() => ctx.update((d) => ({ ...d, bills: d.bills.map((x) => (x.id === b.id ? { ...x, paid: !x.paid } : x)) }))}
+            >
+              {b.paid ? 'Paid ✓' : 'Mark as paid'}
+            </button>
+          </div>
+          <button className="link-danger" onClick={() => ctx.update((d) => ({ ...d, bills: d.bills.filter((x) => x.id !== b.id) }))}>Delete bill</button>
+        </div>
+      ))}
+      {showForm ? (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input className="input" placeholder="Bill name (e.g. HDFC card, BESCOM)" value={name} onChange={(e) => setName(e.target.value)} />
+          <select className="input" value={type} onChange={(e) => setType(e.target.value as any)}>
+            <option value="credit_card">Credit card</option>
+            <option value="utility">Utility (electricity / gas / water / mobile / Wi-Fi / DTH)</option>
+            <option value="subscription">Subscription</option>
+            <option value="other">Other</option>
+          </select>
+          <input className="input" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+          <button
+            className="btn-primary"
+            onClick={() => {
+              const n = parseFloat(amount.replace(/[₹,\s]/g, ''));
+              if (!name.trim() || isNaN(n)) return;
+              ctx.update((d) => ({ ...d, bills: [...d.bills, { id: Math.random().toString(36).slice(2, 10), name: name.trim(), type, amount: n, dueDate: due, paid: false }] }));
+              setName(''); setAmount(''); setShowForm(false);
+            }}
+          >
+            Add bill
+          </button>
+        </div>
+      ) : (
+        <button className="btn-primary" onClick={() => setShowForm(true)}>+ Add bill</button>
+      )}
+      <div className="sub" style={{ marginTop: 12 }}>No Pay Later, no loans — this app only tracks bills you owe.</div>
+    </div>
+  );
+}
+
+/* ---------- More ---------- */
+
+export function MoreScreen({ ctx }: { ctx: Ctx }) {
+  const { db } = ctx;
+  const total = db.accounts.reduce((a, x) => a + x.balance, 0);
+  const items: { label: string; sub: string; screen: string }[] = [
+    { label: '📧 Email auto-sync', sub: db.lastSync ? `Last sync: ${db.lastSyncResult || db.lastSync}` : 'Read bank emails into Review', screen: 'email' },
+    { label: '💬 Add from bank SMS', sub: 'Paste an SMS, or read your phone inbox', screen: 'sms' },
+    { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
+    { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'accounts' },
+    { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
+    { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
+    { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Daily backup to Google Drive', screen: 'backup' },
+    { label: '🔐 Google account', sub: db.googleEmail ? `Signed in: ${db.googleEmail}` : 'Sign in to enable Gmail sync & Drive backup', screen: 'google' },
+  ];
+  return (
+    <div className="screen">
+      <div className="greet">More</div>
+      {items.map((it) => (
+        <button key={it.screen} className="menu-item" onClick={() => ctx.openScreen(it.screen)}>
+          <div><div style={{ fontWeight: 600 }}>{it.label}</div><div className="sub">{it.sub}</div></div>
+          <span>›</span>
+        </button>
+      ))}
+      <div className="card">
+        <div className="card-title">About this build</div>
+        <div className="sub">
+          Expense Tracker — TEST APK (v0.1.0). Data stays on this phone. Google sign-in, Gmail sync and Drive backup need a free Google Cloud setup (see Google account). SMS inbox reading needs the SMS permission. Sideloaded test build — not on Play Store.
+        </div>
+      </div>
+    </div>
+  );
+}

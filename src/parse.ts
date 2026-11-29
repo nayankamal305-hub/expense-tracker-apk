@@ -1,0 +1,221 @@
+import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
+import { ReviewItem, Txn } from './types';
+import { uid, todayStr } from './store';
+
+export interface ParsedTxn {
+  kind: 'expense' | 'income';
+  amount: number;
+  merchant: string;
+  category: string;
+  date: string;
+  raw: string;
+}
+
+const BANK_HINTS = [
+  'sbi', 'hdfc', 'icici', 'axis', 'kotak', 'pnb', 'bob', 'canara', 'union bank',
+  'yes bank', 'idfc', 'indusind', 'rbl', 'federal', 'bandhan', 'paytm', 'phonepe',
+  'gpay', 'google pay', 'bhim', 'upi', 'visa', 'mastercard', 'rupay', 'sbm',
+];
+
+/** Parse an Indian bank SMS into a transaction. Returns null if it is not a money SMS. */
+export function parseBankSMS(body: string): ParsedTxn | null {
+  const text = body.replace(/\s+/g, ' ').trim();
+  const lower = text.toLowerCase();
+  const isMoney = /debited|credited|spent|paid|received|withdrawn|deposited|txn|transaction|upi|neft|imps/.test(lower);
+  if (!isMoney) return null;
+
+  // Amount: Rs. 1,234.56 / INR 1234 / Rs 1234
+  const amtMatch = text.match(/(?:rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  if (!amtMatch) return null;
+  const amount = parseFloat(amtMatch[1].replace(/,/g, ''));
+  if (!amount || amount <= 0) return null;
+
+  const isCredit = /credited|received|deposited|credit\b|refund/.test(lower) && !/debited/.test(lower);
+  const kind: 'expense' | 'income' = isCredit ? 'income' : 'expense';
+
+  // Merchant: after "at", "to", "via", "towards", "for", "from"
+  let merchant = '';
+  const m1 = text.match(/(?:\bat|to|via|towards|for)\s+([A-Za-z0-9][A-Za-z0-9 .&'_-]{1,40})/i);
+  if (m1) {
+    merchant = m1[1]
+      .replace(/\s*(on|dated?|ref|upi|txn|a\/c|bal|avl|available).*/i, '')
+      .replace(/[^A-Za-z0-9 .&'_-]/g, '')
+      .trim();
+  }
+  if (!merchant) {
+    const m2 = text.match(/(?:from)\s+([A-Za-z0-9][A-Za-z0-9 .&'_-]{1,40})/i);
+    if (m2) merchant = m2[1].replace(/\s*(on|dated?|ref|upi|txn|a\/c|bal|avl|available).*/i, '').trim();
+  }
+  if (!merchant) merchant = isCredit ? 'Bank credit' : 'Bank debit';
+
+  // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
+  let date = todayStr();
+  const dm = text.match(/(\d{1,2})[-\/](\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-\/](\d{2,4})/i);
+  if (dm) {
+    const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const day = Number(dm[1]);
+    const monRaw = dm[2].toLowerCase();
+    const mon = months[monRaw] || Number(dm[2]);
+    let yr = Number(dm[3]);
+    if (yr < 100) yr += 2000;
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      date = `${yr}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  return { kind, amount, merchant: merchant.slice(0, 60), category: guessCategory(merchant, kind), date, raw: text };
+}
+
+export function guessCategory(merchant: string, kind: 'expense' | 'income'): string {
+  if (kind === 'income') {
+    if (/salary|payroll|employer/i.test(merchant)) return 'Salary';
+    return 'Other Income';
+  }
+  const m = merchant.toLowerCase();
+  if (/swiggy|zomato|dominos|pizza|burger|cafe|coffee|restaurant|food|dining|mcdonald|kfc|subway|haldiram|bikaner/i.test(m)) return 'Food & Dining';
+  if (/bigbasket|blinkit|zepto|dmart|grocery|kirana|supermarket|reliance fresh|more store/i.test(m)) return 'Groceries';
+  if (/uber|ola|metro|railway|irctc|fuel|petrol|diesel|fastag|parking|indigo|airlines|redbus/i.test(m)) return 'Transport';
+  if (/amazon|flipkart|myntra|ajio|meesho|shopping|mall|decathlon|nike|zara|h&m/i.test(m)) return 'Shopping';
+  if (/netflix|prime|hotstar|spotify|bookmyshow|pvr|inox|cinema|game/i.test(m)) return 'Entertainment';
+  if (/electric|bescom|tata power|gas|water|broadband|jio|airtel|vi |vodafone|dth|dish|rent/i.test(m)) return 'Bills & Utilities';
+  if (/hospital|pharmacy|apollo|medplus|clinic|doctor|lab|diagnostic/i.test(m)) return 'Health';
+  if (/school|college|university|course|udemy|coursera|exam|tuition/i.test(m)) return 'Education';
+  if (/hotel|oyo|makemytrip|goibibo|flight|travel|tour/i.test(m)) return 'Travel';
+  return 'Other';
+}
+
+export function looksLikeBankSMS(body: string, sender: string): boolean {
+  const s = sender.toLowerCase();
+  const b = body.toLowerCase();
+  if (BANK_HINTS.some((h) => s.includes(h))) return true;
+  if (/^[a-z]{2}-[a-z]+$/.test(s) && /rs\.?|inr|debited|credited/.test(b)) return true;
+  return /debited|credited/.test(b) && /rs\.?|inr/.test(b);
+}
+
+export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[]): ReviewItem {
+  const duplicate = existing.some(
+    (t) => t.date === p.date && Math.abs(t.amount - p.amount) < 0.01 && t.merchant.toLowerCase() === p.merchant.toLowerCase()
+  );
+  return {
+    id: uid(),
+    kind: p.kind,
+    amount: p.amount,
+    merchant: p.merchant,
+    category: p.category,
+    date: p.date,
+    source,
+    raw: p.raw,
+    duplicate,
+  };
+}
+
+/** CSV import: fuzzy header mapping for date/amount/merchant/category. */
+export function parseCSVFile(text: string): ParsedTxn[] {
+  const res = Papa.parse<string[]>(text, { skipEmptyLines: true });
+  const rows = res.data as string[][];
+  if (rows.length < 2) return [];
+  const header = rows[0].map((h) => h.toLowerCase().trim());
+  const findCol = (...names: string[]) => {
+    for (const n of names) {
+      const i = header.findIndex((h) => h.includes(n));
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const dateCol = findCol('date', 'txn date', 'transaction date');
+  const amtCol = findCol('amount', 'debit', 'withdrawal', 'value');
+  const descCol = findCol('description', 'narration', 'merchant', 'particulars', 'payee', 'details');
+  const typeCol = findCol('type', 'dr/cr', 'debit/credit', 'cr/dr');
+  const out: ParsedTxn[] = [];
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row || row.length === 0) continue;
+    const amtRaw = (row[amtCol] || '').replace(/[₹,\s]/g, '');
+    const amount = parseFloat(amtRaw);
+    if (!amount || amount <= 0) continue;
+    const merchant = (row[descCol] || 'Statement entry').trim().slice(0, 60) || 'Statement entry';
+    const date = normaliseDate(row[dateCol] || '') || todayStr();
+    let kind: 'expense' | 'income' = 'expense';
+    if (typeCol >= 0) {
+      const t = (row[typeCol] || '').toLowerCase();
+      if (/cr|credit|deposit/.test(t)) kind = 'income';
+    }
+    out.push({ kind, amount: Math.abs(amount), merchant, category: guessCategory(merchant, kind), date, raw: row.join(' | ').slice(0, 200) });
+  }
+  return out;
+}
+
+export function normaliseDate(s: string): string | null {
+  const t = s.trim();
+  if (!t) return null;
+  // DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, DD-Mon-YYYY
+  let m = t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (m) {
+    let yr = Number(m[3]);
+    if (yr < 100) yr += 2000;
+    return `${yr}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+  m = t.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/^(\d{1,2})[-\s](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s](\d{2,4})$/i);
+  if (m) {
+    const months: Record<string, string> = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+    let yr = Number(m[3]);
+    if (yr < 100) yr += 2000;
+    return `${yr}-${months[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`;
+  }
+  return null;
+}
+
+/** Parse an Excel file (first sheet) into transactions. */
+export function parseExcelFile(buf: ArrayBuffer): ParsedTxn[] {
+  const wb = XLSX.read(buf, { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+  const out: ParsedTxn[] = [];
+  for (const row of rows) {
+    const keys = Object.keys(row);
+    const lower = keys.map((k) => k.toLowerCase());
+    const pick = (...names: string[]) => {
+      for (const n of names) {
+        const i = lower.findIndex((k) => k.includes(n));
+        if (i >= 0) return String(row[keys[i]] ?? '');
+      }
+      return '';
+    };
+    const amtRaw = pick('amount', 'debit', 'withdrawal').replace(/[₹,\s]/g, '');
+    const amount = parseFloat(amtRaw);
+    if (!amount || amount <= 0) continue;
+    const merchant = (pick('description', 'narration', 'merchant', 'particulars', 'payee') || 'Statement entry').slice(0, 60);
+    const date = normaliseDate(pick('date')) || todayStr();
+    const type = pick('type', 'dr/cr').toLowerCase();
+    const kind: 'expense' | 'income' = /cr|credit/.test(type) ? 'income' : 'expense';
+    out.push({ kind, amount: Math.abs(amount), merchant, category: guessCategory(merchant, kind), date, raw: JSON.stringify(row).slice(0, 200) });
+  }
+  return out;
+}
+
+/** Parse PDF statement text: lines that contain a date and an amount. */
+export function parsePDFText(text: string): ParsedTxn[] {
+  const out: ParsedTxn[] = [];
+  const lines = text.split(/\n+/);
+  for (const line of lines) {
+    const date = normaliseDate(line.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{1,2}\s(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s\d{2,4})/i)?.[0] || '');
+    if (!date) continue;
+    const amtMatch = line.match(/(?:rs\.?|inr)?\s*([\d,]{3,}(?:\.\d{2})?)/i);
+    if (!amtMatch) continue;
+    const amount = parseFloat(amtMatch[1].replace(/,/g, ''));
+    if (!amount || amount <= 0 || amount > 100000000) continue;
+    const merchant = line
+      .replace(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{1,2}\s(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s\d{2,4})/gi, '')
+      .replace(/(?:rs\.?|inr)?\s*[\d,]+(?:\.\d{2})?/gi, '')
+      .replace(/[^A-Za-z0-9 .&'_-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60) || 'Statement entry';
+    const kind: 'expense' | 'income' = /credit|cr\b|received/i.test(line) ? 'income' : 'expense';
+    out.push({ kind, amount, merchant, category: guessCategory(merchant, kind), date, raw: line.trim().slice(0, 200) });
+  }
+  return out;
+}

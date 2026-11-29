@@ -1,0 +1,240 @@
+import {
+  DB,
+  Txn,
+  DEFAULT_CATEGORIES,
+  INCOME_CATEGORIES,
+  DEFAULT_EMAIL_SENDERS,
+  CustomCategory,
+} from './types';
+
+const KEY = 'et_data_v1';
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+export function todayStr(): string {
+  const d = new Date();
+  return toDateStr(d);
+}
+
+export function toDateStr(d: Date): string {
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+export function parseDate(s: string): Date {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function fmtINR(n: number): string {
+  const neg = n < 0;
+  const abs = Math.abs(Math.round(n));
+  const s = String(abs);
+  const last3 = s.slice(-3);
+  const rest = s.slice(0, -3);
+  const grouped = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return (neg ? '-₹' : '₹') + (rest ? grouped + ',' + last3 : last3);
+}
+
+export function emptyDB(): DB {
+  return {
+    v: 1,
+    txns: [],
+    budgets: [],
+    bills: [],
+    accounts: [],
+    rules: [],
+    recurring: [],
+    review: [],
+    customCategories: [],
+    emailSenders: [...DEFAULT_EMAIL_SENDERS],
+    googleEmail: null,
+    lastSync: null,
+    lastSyncResult: null,
+    lastBackup: null,
+    lastBackupResult: null,
+    googleClientId: '',
+  };
+}
+
+export function loadDB(): DB {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return emptyDB();
+    const db = JSON.parse(raw) as DB;
+    if (!db || db.v !== 1) return emptyDB();
+    return db;
+  } catch {
+    return emptyDB();
+  }
+}
+
+export function saveDB(db: DB): void {
+  localStorage.setItem(KEY, JSON.stringify(db));
+}
+
+export function allCategories(db: DB): { name: string; color: string }[] {
+  const custom: { name: string; color: string }[] = db.customCategories.map((c) => ({
+    name: c.name,
+    color: c.color,
+  }));
+  return [...DEFAULT_CATEGORIES, ...custom];
+}
+
+export function categoryColor(db: DB, name: string): string {
+  const found = allCategories(db).find((c) => c.name === name);
+  if (found) return found.color;
+  if (INCOME_CATEGORIES.includes(name)) return '#2ed573';
+  return '#8395a7';
+}
+
+export function isIncomeCategory(name: string): boolean {
+  return INCOME_CATEGORIES.includes(name);
+}
+
+/** Apply merchant auto-categorise rule (case-insensitive substring). */
+export function ruleCategory(db: DB, merchant: string): string | null {
+  const m = merchant.toLowerCase();
+  for (const r of db.rules) {
+    if (r.merchant && m.includes(r.merchant.toLowerCase())) return r.category;
+  }
+  return null;
+}
+
+/** Period range for a given period + anchor date (YYYY-MM-DD). Returns [start, end] inclusive. */
+export function periodRange(period: 'month' | 'quarter' | 'year' | 'all', anchor: string, db: DB): [string, string] {
+  const d = parseDate(anchor);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  if (period === 'month') {
+    return [toDateStr(new Date(y, m, 1)), toDateStr(new Date(y, m + 1, 0))];
+  }
+  if (period === 'quarter') {
+    const q = Math.floor(m / 3);
+    return [toDateStr(new Date(y, q * 3, 1)), toDateStr(new Date(y, q * 3 + 3, 0))];
+  }
+  if (period === 'year') {
+    return [`${y}-01-01`, `${y}-12-31`];
+  }
+  // all time: from earliest txn (or this month if none)
+  if (db.txns.length === 0) return [toDateStr(new Date(y, m, 1)), toDateStr(new Date(y, m + 1, 0))];
+  const dates = db.txns.map((t) => t.date).sort();
+  return [dates[0], todayStr()];
+}
+
+/** Number of calendar months covered by a period (for budget scaling — the repaired rule). */
+export function periodMonths(period: 'month' | 'quarter' | 'year' | 'all', anchor: string, db: DB): number {
+  if (period === 'month') return 1;
+  if (period === 'quarter') return 3;
+  if (period === 'year') return 12;
+  const [s, e] = periodRange('all', anchor, db);
+  const sd = parseDate(s);
+  const ed = parseDate(e);
+  return Math.max(1, (ed.getFullYear() - sd.getFullYear()) * 12 + (ed.getMonth() - sd.getMonth()) + 1);
+}
+
+export function txnsInRange(db: DB, start: string, end: string): Txn[] {
+  return db.txns.filter((t) => t.date >= start && t.date <= end);
+}
+
+export function shiftPeriod(anchor: string, period: 'month' | 'quarter' | 'year', dir: 1 | -1): string {
+  const d = parseDate(anchor);
+  if (period === 'month') return toDateStr(new Date(d.getFullYear(), d.getMonth() + dir, 1));
+  if (period === 'quarter') return toDateStr(new Date(d.getFullYear(), d.getMonth() + dir * 3, 1));
+  return toDateStr(new Date(d.getFullYear() + dir, 0, 1));
+}
+
+export function periodLabel(period: 'month' | 'quarter' | 'year' | 'all', anchor: string): string {
+  const d = parseDate(anchor);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (period === 'month') return `${months[d.getMonth()]} ${d.getFullYear()}`;
+  if (period === 'quarter') return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
+  if (period === 'year') return `${d.getFullYear()}`;
+  return 'All time';
+}
+
+/** Post due recurring entries into the ledger (runs on app start). Returns new DB. */
+export function postDueRecurring(db: DB): DB {
+  const today = todayStr();
+  let changed = false;
+  const next = { ...db, txns: [...db.txns], recurring: db.recurring.map((r) => ({ ...r })) };
+  for (const r of next.recurring) {
+    if (!r.active) continue;
+    while (r.nextDate <= today) {
+      next.txns.push({
+        id: uid(),
+        kind: r.kind,
+        amount: r.amount,
+        merchant: r.name,
+        category: r.category,
+        date: r.nextDate,
+        source: 'recurring',
+        createdAt: Date.now(),
+      });
+      changed = true;
+      const d = parseDate(r.nextDate);
+      if (r.frequency === 'monthly') r.nextDate = toDateStr(new Date(d.getFullYear(), d.getMonth() + 1, r.dayOfMonth || d.getDate()));
+      else if (r.frequency === 'weekly') r.nextDate = toDateStr(new Date(d.getTime() + 7 * 86400000));
+      else r.nextDate = toDateStr(new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()));
+      if (r.nextDate <= today && r.frequency !== 'monthly' && r.frequency !== 'weekly' && r.frequency !== 'yearly') break;
+    }
+  }
+  if (changed) saveDB(next);
+  return next;
+}
+
+/** On-device summary from REAL numbers only (no AI worker in the APK). */
+export function buildSummary(db: DB, period: 'month' | 'quarter' | 'year' | 'all', anchor: string): string {
+  const [s, e] = periodRange(period, anchor, db);
+  const tx = txnsInRange(db, s, e);
+  const exp = tx.filter((t) => t.kind === 'expense');
+  const inc = tx.filter((t) => t.kind === 'income');
+  const spent = exp.reduce((a, t) => a + t.amount, 0);
+  const earned = inc.reduce((a, t) => a + t.amount, 0);
+  if (tx.length === 0) return `No transactions in ${periodLabel(period, anchor)}. Add your first expense with the + button, or sync from bank SMS / email to see a summary here.`;
+  const byCat = new Map<string, number>();
+  for (const t of exp) byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
+  const topCats = [...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const byShop = new Map<string, number>();
+  for (const t of exp) byShop.set(t.merchant, (byShop.get(t.merchant) || 0) + t.amount);
+  const topShops = [...byShop.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const biggest = [...exp].sort((a, b) => b.amount - a.amount)[0];
+  const lines: string[] = [];
+  lines.push(`In ${periodLabel(period, anchor)} you spent ${fmtINR(spent)} and earned ${fmtINR(earned)} — net ${earned - spent >= 0 ? '+' : ''}${fmtINR(earned - spent)}.`);
+  if (topCats.length > 0) {
+    lines.push(`Top categories: ${topCats.map(([c, a]) => `${c} ${fmtINR(a)} (${Math.round((a / spent) * 100)}%)`).join(', ')}.`);
+  }
+  if (topShops.length > 0) {
+    lines.push(`Top shops: ${topShops.map(([m, a]) => `${m} ${fmtINR(a)}`).join(', ')}.`);
+  }
+  if (biggest) lines.push(`Biggest single expense: ${biggest.merchant} — ${fmtINR(biggest.amount)} on ${biggest.date}.`);
+  const biggestCat = topCats[0];
+  if (biggestCat && biggestCat[1] / spent > 0.4) {
+    lines.push(`Tip: ${biggestCat[0]} is ${Math.round((biggestCat[1] / spent) * 100)}% of your spending — a small weekly cap there would save the most.`);
+  } else {
+    lines.push(`Tip: spending is spread out — set a monthly budget per category in Analyse to keep it that way.`);
+  }
+  return lines.join('\n');
+}
+
+export function monthKey(date: string): string {
+  return date.slice(0, 7);
+}
+
+export function prevMonthKey(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function exportCSV(txns: Txn[]): string {
+  const esc = (v: string) => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = [['Date', 'Type', 'Merchant', 'Category', 'Amount (INR)', 'Location', 'Note'].join(',')];
+  for (const t of txns) {
+    rows.push([t.date, t.kind, esc(t.merchant), esc(t.category), String(t.amount), esc(t.location || ''), esc(t.note || '')].join(','));
+  }
+  return rows.join('\n');
+}

@@ -1,0 +1,125 @@
+export type TxnKind = 'expense' | 'income';
+export type Period = 'month' | 'quarter' | 'year' | 'all';
+
+export interface SplitShare {
+  name: string;
+  share: number;
+  settled: boolean;
+}
+
+export interface Txn {
+  id: string;
+  kind: TxnKind;
+  amount: number;
+  merchant: string;
+  category: string;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  location?: string;
+  splits?: SplitShare[];
+  receipt?: string; // data URL (small, downscaled)
+  source?: 'manual' | 'sms' | 'email' | 'import' | 'recurring';
+  createdAt: number;
+}
+
+export interface Budget {
+  category: string;
+  monthlyLimit: number;
+}
+
+export interface Bill {
+  id: string;
+  name: string;
+  type: 'credit_card' | 'utility' | 'subscription' | 'other';
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  paid: boolean;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  type: 'bank' | 'card' | 'wallet' | 'fd';
+  balance: number;
+}
+
+export interface MerchantRule {
+  id: string;
+  merchant: string; // lowercase substring match
+  category: string;
+}
+
+export interface Recurring {
+  id: string;
+  name: string;
+  amount: number;
+  kind: TxnKind;
+  category: string;
+  frequency: 'monthly' | 'weekly' | 'yearly';
+  dayOfMonth?: number;
+  nextDate: string; // YYYY-MM-DD
+  active: boolean;
+}
+
+export interface ReviewItem {
+  id: string;
+  kind: TxnKind;
+  amount: number;
+  merchant: string;
+  category: string;
+  date: string;
+  source: 'sms' | 'email' | 'import';
+  raw: string;
+  duplicate?: boolean;
+}
+
+export interface CustomCategory {
+  name: string;
+  color: string;
+  budget?: number;
+}
+
+export interface DB {
+  v: number;
+  txns: Txn[];
+  budgets: Budget[];
+  bills: Bill[];
+  accounts: Account[];
+  rules: MerchantRule[];
+  recurring: Recurring[];
+  review: ReviewItem[];
+  customCategories: CustomCategory[];
+  emailSenders: string[];
+  googleEmail: string | null;
+  lastSync: string | null;
+  lastSyncResult: string | null;
+  lastBackup: string | null;
+  lastBackupResult: string | null;
+  googleClientId: string; // Web OAuth client id (empty until Kamal sets it up)
+}
+
+export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [
+  { name: 'Food & Dining', color: '#ff9f43' },
+  { name: 'Groceries', color: '#2ed573' },
+  { name: 'Transport', color: '#1e90ff' },
+  { name: 'Shopping', color: '#eccc68' },
+  { name: 'Entertainment', color: '#ff6b81' },
+  { name: 'Bills & Utilities', color: '#a55eea' },
+  { name: 'Health', color: '#ff4757' },
+  { name: 'Education', color: '#70a1ff' },
+  { name: 'Travel', color: '#7bed9f' },
+  { name: 'Personal', color: '#f368e0' },
+  { name: 'Other', color: '#8395a7' },
+];
+
+export const INCOME_CATEGORIES = ['Salary', 'Business', 'Interest', 'Refund', 'Other Income'];
+
+export const DEFAULT_EMAIL_SENDERS = [
+  'sbi.co.in',
+  'hdfcbank.com',
+  'icicibank.com',
+  'axisbank.com',
+  'kotak.com',
+];
+
+export const LIME = '#c8f542';
