@@ -1,75 +1,82 @@
-# Expense Tracker
+# Open Source Expense Tracker for Android
 
-[![Android Debug APK](https://github.com/nayankamal305-hub/expense-tracker-apk/actions/workflows/android.yml/badge.svg)](https://github.com/nayankamal305-hub/expense-tracker-apk/actions/workflows/android.yml)
+[![Build](https://github.com/nayankamal305-hub/expense-tracker-apk/actions/workflows/android.yml/badge.svg)](https://github.com/nayankamal305-hub/expense-tracker-apk/actions/workflows/android.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Platform: Android](https://img.shields.io/badge/platform-Android-3ddc84.svg)](../../releases)
+[![Latest release](https://img.shields.io/github/v/release/nayankamal305-hub/expense-tracker-apk?include_prereleases&label=release)](../../releases)
 
-An Android expense tracker in the style of Axio Money Manager — black + lime, built with Capacitor from a React web app. Track spending, split bills, import bank statements, and back up to Google Drive. No loans, no Pay Later.
+A free, **open source expense tracker** and personal finance manager for Android. It reads your bank SMS and bank emails on your phone, adds the transactions by itself, splits bills, tracks due dates and converts currencies. No ads, no account, no subscription. Your data stays on your device (with optional backup to your own Google Drive).
 
-> **Test build.** This repo produces debug APKs for checking on a real device. The final APK comes after review of the web preview.
+Built with React, TypeScript and Capacitor. Made for UPI and bank SMS users in India, and works with any currency.
 
-## Get the APK
+![Currency converter](docs/screenshot-converter.png)
 
-1. Open [Releases](../../releases) and download the latest `test-build-N` APK (`app-debug.apk`).
-2. On your phone, allow **Install unknown apps** for your browser or files app when asked.
-3. Open the APK to install. It is a debug build, not a Play Store app.
+## Why this expense tracker
+
+- **Open source and free.** MIT licensed. No ads, no paid tier, no API keys to set up.
+- **Private by design.** Parsing happens on the phone. Nothing is sent to a server of ours. See [PRIVACY.md](PRIVACY.md).
+- **Automatic.** Bank SMS, bank emails (Gmail) and UPI app alerts become transactions without typing.
+- **Offline first.** Works without internet. Exchange rates are cached for offline use.
 
 ## Features
 
-- **Dashboard** — balance, spending vs last month, category donut
-- **Expenses & income** — custom categories with colours and monthly budgets
-- **Bank SMS tracking** — read SMS from your bank inbox on-device (needs SMS permission), or paste any SMS to parse it
-- **Email auto-sync** — bank alert emails go into a review queue; nothing enters the ledger until you confirm it
-- **Statement import** — PDF (including password-protected), CSV and Excel, with duplicate flagging
-- **Split bills** — split any transaction between people, with per-person share and settled status
-- **Merchant rules** — teach it once ("always file Swiggy under Food & Dining") and future payments auto-file
-- **Recurring & subscriptions** — salary, rent, Netflix-style entries that post themselves, plus a "Coming up · next 30 days" card
-- **Analyse** — Month / Quarter / Year / All time views, Expenses | Income toggle, previous-period comparison, and an on-device summary (real numbers only, no made-up figures)
-- **History** — calendar view, period totals, range-wise CSV export
-- **Accounts & Deposits** — bank accounts and FDs
-- **Receipts & location** — photo receipts and location on any transaction
-- **Backup & restore** — daily auto-backup to your own Google Drive, restorable on a new phone or reinstall
+- **Auto-add from bank SMS and email.** Reads debit and credit messages from bank, card and UPI senders only. Skips OTPs, offers and failed payments. Duplicates across SMS, email and notifications are merged into one.
+- **Pending bills.** Credit card and utility bills found in SMS or email show as "Rs X due on date", and are marked paid when the matching payment arrives.
+- **Multi-currency.** Choose your app currency (INR, USD, EUR, GBP and 30 more) and use the built-in **currency converter** (USD to INR, INR to EUR, INR to CNY and more) with live free rates and an offline fallback.
+- **Dashboard and analysis.** Balance, spending by category, month, quarter and year views, comparison with the previous period.
+- **Custom categories, icons and budgets.** Rename a payee once and it applies to all past and future payments from them.
+- **Split bills.** Share any expense between people with per-person status.
+- **Recurring payments and subscriptions.** Salary, rent and subscriptions that post themselves, plus a "coming up" list.
+- **Statement import.** PDF (including password protected), CSV and Excel, with duplicate detection.
+- **Receipts and location** on any transaction.
+- **Backup and restore** to your own Google Drive.
+- **Dark theme** with a lime accent.
 
-## Tech
+## Install (Android APK)
 
-- React + TypeScript + Vite (web app in `src/`)
-- Capacitor 8.6.0 — Android shell in `android/`, app ID `com.aryavarta.expensetracker`
-- On-device storage (localStorage + Preferences); Google Drive backup via the Drive REST API
+1. Open [Releases](../../releases) and download the latest `app-debug.apk` (or `ExpenseTracker.apk`).
+2. Allow **Install unknown apps** for your browser or file manager when asked.
+3. Open the APK to install. Updates install over the old version.
+4. On first open, allow **SMS access** and **Notification access** so automatic reading works. On Android 13+ a sideloaded app may need "Allow restricted settings" in App info.
 
-## Build
-
-Every push to `main` builds a debug APK in GitHub Actions and attaches it to a `test-build-N` release. Doc-only changes (`.md`, `LICENSE`) don't trigger a build.
-
-Build locally:
+## Build from source
 
 ```bash
-npm ci --legacy-peer-deps   # the SMS reader plugin targets Capacitor 6
+npm ci --legacy-peer-deps
 npm run build
 npx cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
-APK: `android/app/build/outputs/apk/debug/app-debug.apk`
+The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Every push to `main` also builds an APK in GitHub Actions and attaches it to a release.
 
-## Setup on first run
+## Tech stack
 
-- **Google Sign-In** (for email sync and Drive backup) needs a Google Cloud project with the Gmail and Drive APIs enabled, an Android OAuth client for `com.aryavarta.expensetracker` (with the SHA-1 of the keystore that signed the APK), and a Web OAuth client. Until that is set up, the app still opens and works with local data, and sync/backup show a setup message.
-- **SMS permission** — grant it on first launch if you want inbox reading; paste-SMS works without it.
-
-## Known limits of this test build
-
-- Debug APK, not a signed release build; storage is on-device localStorage + Preferences (SQLite is planned for the final build).
-- The SMS reader plugin's runtime behaviour on Capacitor 8 is unverified — test it on your phone; paste-SMS always works as a fallback.
-- Daily backup runs when the app is opened (or via "Back up now"); there is no background scheduler yet.
-- The money summary is computed on-device from your real numbers.
+React, TypeScript, Vite, Capacitor (Android), on-device storage, Google Drive REST API for optional backup. Exchange rates from open.er-api.com with a jsDelivr currency-api fallback (both free, no key).
 
 ## Project structure
 
 ```
-src/            React app (screens, store, parsing, sync)
-android/        Capacitor Android project
-scripts/        Build helpers (placeholder icons/splash)
-.github/        GitHub Actions workflow (builds the APK)
+src/        React app (screens, parsing, sync, currency, bills)
+android/    Capacitor Android project (SMS receiver, notification listener)
+scripts/    Build helpers
+docs/       Screenshots and social preview image
 ```
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Good first areas: bank SMS formats for more banks, more biller and bill formats, translations, and tests.
+
+## Known limits
+
+- The APK is a debug build signed with a fixed key; it is not on the Play Store.
+- Exchange rates are market mid-rates, not what your bank or card will charge. Changing the app currency changes the symbol and format only; saved amounts are not converted.
+- SMS and notification reading depend on Android permissions and on how your phone maker limits background apps (Samsung, Xiaomi and others).
+
+## Keywords
+
+open source expense tracker, expense manager, money manager, budget tracker, personal finance app, Android, UPI, bank SMS parser, split bills, currency converter, offline, privacy.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

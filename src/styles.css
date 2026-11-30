@@ -245,3 +245,4 @@ html[data-theme="light"] .card.hero { background: linear-gradient(135deg, var(--
 .ptr span{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--accent,#c8f542);border-top-color:transparent;display:block}
 .ptr-spin{animation:ptrspin .7s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+.conv-out{font-size:30px;font-weight:800;margin:14px 0 4px;word-break:break-all}

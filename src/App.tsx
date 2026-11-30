@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { curSym, getCurrency } from './currency';
+import { CurrencyScreen } from './currencyScreen';
 import { catIcon, NewCategorySheet } from './cat';
 import { DB, Txn, SplitShare, SplitGroup } from './types';
 import {
@@ -26,6 +28,7 @@ import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync, SmsInbox } from './autosync';
+import { drainBills, addBills, reconcileBills } from './bills';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
   SmsScreen,
@@ -46,6 +49,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [ptr, setPtr] = useState<{ pull: number; busy: boolean }>({ pull: 0, busy: false });
   const [ptrMsg, setPtrMsg] = useState('');
+  const [cur, setCurKey] = useState(getCurrency());
+  useEffect(() => { const f = () => setCurKey(getCurrency()); window.addEventListener('et-currency', f); return () => window.removeEventListener('et-currency', f); }, []);
   const [screen, setScreen] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [prefill, setPrefill] = useState<Partial<Txn> | undefined>(undefined);
@@ -177,6 +182,15 @@ export default function App() {
     return () => { window.removeEventListener('et-sync-now', manual); clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
   }, []);
 
+  // bills found in SMS / email ("Rs X due on date") go to Bills & dues; a matching payment marks them paid
+  useEffect(() => {
+    const t = setInterval(() => {
+      const f = drainBills();
+      setDb((d) => { const a = f.length ? addBills(d, f) : d; return reconcileBills(a); });
+    }, 3000);
+    return () => clearInterval(t);
+  }, []);
+
   // Automatic sync: on open, when the app comes back to the front, and every 10 s while open, plus instantly when the phone queues a new SMS or notification.
   useEffect(() => {
     let busy = false;
@@ -282,7 +296,7 @@ export default function App() {
   const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google'), goShared: () => setScreen('shared') };
 
   return (
-    <div className="app">
+    <div className="app" key={cur}>
       {screen === null && tab === 'home' && <HomeScreen ctx={ctx} />}
       {screen === null && tab === 'analyse' && <AnalyseScreen ctx={ctx} />}
       {screen === null && tab === 'history' && <HistoryScreen ctx={ctx} />}
@@ -292,6 +306,7 @@ export default function App() {
       {screen === 'sms' && <SmsScreen ctx={moreCtx} />}
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
+      {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
       {screen === 'backup' && <BackupScreen ctx={moreCtx} />}
       {screen === 'rules' && <RulesScreen ctx={moreCtx} />}
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}
@@ -403,7 +418,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   }
 
   function save() {
-    const n = parseFloat(amount.replace(/[₹,\s]/g, ''));
+    const n = parseFloat(amount.replace(/[^\d.]/g, ''));
     if (isNaN(n) || n <= 0) { setMsg('Enter a valid amount.'); return; }
     if (!merchant.trim()) { setMsg('Enter the shop / merchant name.'); return; }
     const txn: Txn = {
@@ -457,7 +472,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
           <button className={kind === 'expense' ? 'seg-on' : ''} onClick={() => { setKind('expense'); if (!editing) setCategory('Food & Dining'); }}>Expense</button>
           <button className={kind === 'income' ? 'seg-on' : ''} onClick={() => { setKind('income'); if (!editing) setCategory('Salary'); }}>Income</button>
         </div>
-        <input className="input big-amount" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+        <input className="input big-amount" placeholder={`Amount ${curSym()}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
         <input className="input" placeholder="Shop / merchant (e.g. Swiggy)" value={merchant} onChange={(e) => setMerchant(e.target.value)} />
         <select className="input" value={category} onChange={(e) => { if (e.target.value === '__new') setNewCat(true); else setCategory(e.target.value); }}>
           {cats.map((c) => <option key={c} value={c}>{catIcon(db, c)} {c}</option>)}
@@ -472,7 +487,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
         </div>
         <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
 
-        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[₹,\s]/g, '')) || 0} splits={splits} setSplits={setSplits} setGrp={setGrp} />
+        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[^\d.]/g, '')) || 0} splits={splits} setSplits={setSplits} setGrp={setGrp} />
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn-small" onClick={attachReceipt}>🧾 {receipt ? 'Change receipt photo' : 'Add receipt photo'}</button>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { curSym } from './currency';
 import { catIcon } from './cat';
 import { badEmailReason } from './parse';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
@@ -128,7 +129,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <IgnoredCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 30).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.18 (build 31).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -345,7 +346,7 @@ export function RecurringScreen({ ctx }: { ctx: MoreCtx }) {
       {showForm ? (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <input className="input" placeholder="Name (e.g. Netflix, Rent, Salary)" value={name} onChange={(e) => setName(e.target.value)} />
-          <input className="input" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className="input" placeholder={`Amount ${curSym()}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <div className="seg">
             <button className={kind === 'expense' ? 'seg-on' : ''} onClick={() => setKind('expense')}>Expense</button>
             <button className={kind === 'income' ? 'seg-on' : ''} onClick={() => setKind('income')}>Income</button>
@@ -362,7 +363,7 @@ export function RecurringScreen({ ctx }: { ctx: MoreCtx }) {
           <button
             className="btn-primary"
             onClick={() => {
-              const n = parseFloat(amount.replace(/[₹,\s]/g, ''));
+              const n = parseFloat(amount.replace(/[^\d.]/g, ''));
               if (!name.trim() || isNaN(n)) return;
               const d = new Date();
               const dom = Math.min(28, Math.max(1, parseInt(day) || 1));
@@ -413,9 +414,9 @@ export function AccountsScreen({ ctx }: { ctx: MoreCtx }) {
             className="btn-small"
             style={{ marginTop: 6 }}
             onClick={() => {
-              const v = prompt(`New balance for ${a.name} (₹)`, String(a.balance));
+              const v = prompt(`New balance for ${a.name} (${curSym()})`, String(a.balance));
               if (v === null) return;
-              const n = parseFloat(v.replace(/[₹,\s]/g, ''));
+              const n = parseFloat(v.replace(/[^\d.]/g, ''));
               if (isNaN(n)) return;
               ctx.update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === a.id ? { ...x, balance: n } : x)) }));
             }}
@@ -433,11 +434,11 @@ export function AccountsScreen({ ctx }: { ctx: MoreCtx }) {
             <option value="wallet">Wallet / UPI</option>
             <option value="fd">Fixed deposit</option>
           </select>
-          <input className="input" placeholder="Balance ₹" inputMode="decimal" value={balance} onChange={(e) => setBalance(e.target.value)} />
+          <input className="input" placeholder={`Balance ${curSym()}`} inputMode="decimal" value={balance} onChange={(e) => setBalance(e.target.value)} />
           <button
             className="btn-primary"
             onClick={() => {
-              const n = parseFloat(balance.replace(/[₹,\s]/g, ''));
+              const n = parseFloat(balance.replace(/[^\d.]/g, ''));
               if (!name.trim() || isNaN(n)) return;
               ctx.update((d) => ({ ...d, accounts: [...d.accounts, { id: uid(), name: name.trim(), type, balance: n }] }));
               setName(''); setBalance(''); setShowForm(false);

@@ -1,4 +1,6 @@
 import { getTheme, setTheme, Theme } from './theme';
+import { curSym } from './currency';
+import { PermCard } from './permCard';
 import { memo, useMemo, useState } from 'react';
 import {
   DB,
@@ -122,6 +124,8 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
 
 /* ---------- Home ---------- */
 
+function fmtDue(d: string) { const x = new Date(d + 'T00:00:00'); return isNaN(+x) ? d : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); }
+
 export function HomeScreen({ ctx }: { ctx: Ctx }) {
   const { db } = ctx;
   const [query, setQuery] = useState('');
@@ -158,6 +162,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
     <div className="screen">
       <div className="greet">Hi {firstName(getProfile()?.name || '')} 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
+      <PermCard />
 
       <div className="card hero">
         <div className="stat-label" style={{ marginBottom: 6 }}>This month only · tap a slice for details</div>
@@ -196,7 +201,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontWeight: 600 }}>{unpaid.name}</div>
-              <div className="sub">Due {unpaid.dueDate} · {fmtINR(unpaid.amount)}</div>
+              <div className="sub">{fmtINR(unpaid.amount)} due on {fmtDue(unpaid.dueDate)}</div>
             </div>
             <button className="btn-small" onClick={() => ctx.openScreen('bills')}>View</button>
           </div>
@@ -407,10 +412,10 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
                 className="chip"
                 onClick={() => {
                   const mk = monthKey(anchor);
-                  const v = prompt(`Budget for ${c.name} (₹). Leave empty to remove.`, cur ? String(budgetLimit(cur, mk)) : '');
+                  const v = prompt(`Budget for ${c.name} (${curSym()}). Leave empty to remove.`, cur ? String(budgetLimit(cur, mk)) : '');
                   if (v === null) return;
-                  const n = parseFloat(v.replace(/[₹,\s]/g, ''));
-                  const thisMonthOnly = !isNaN(n) && n > 0 && !!cur && !confirm(`Set ₹${n} for EVERY month?\nOK = every month\nCancel = only ${periodLabel('month', anchor)}`);
+                  const n = parseFloat(v.replace(/[^\d.]/g, ''));
+                  const thisMonthOnly = !isNaN(n) && n > 0 && !!cur && !confirm(`Set ${curSym()}${n} for EVERY month?\nOK = every month\nCancel = only ${periodLabel('month', anchor)}`);
                   ctx.update((d) => {
                     const old = d.budgets.find((b) => b.category === c.name);
                     const rest = d.budgets.filter((b) => b.category !== c.name);
@@ -420,7 +425,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
                   });
                 }}
               >
-                {c.name}{cur ? ` · ₹${budgetLimit(cur, monthKey(anchor))}` : ' +'}
+                {c.name}{cur ? ` · ${curSym()}${budgetLimit(cur, monthKey(anchor))}` : ' +'}
               </button>
             );
           })}
@@ -485,7 +490,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         {db.customCategories.length === 0 && <div className="sub">No custom categories yet.</div>}
         {db.customCategories.map((c: CustomCategory) => (
           <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
-            <span><CatIcon db={db} name={c.name} size={22} /> {c.name}{c.budget ? ` · ₹${c.budget}/mo` : ''}</span>
+            <span><CatIcon db={db} name={c.name} size={22} /> {c.name}{c.budget ? ` · ${curSym()}${c.budget}/mo` : ''}</span>
             <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, customCategories: d.customCategories.filter((x) => x.name !== c.name) }))}>✕</button>
           </div>
         ))}
@@ -622,13 +627,13 @@ export function BillsScreen({ ctx }: { ctx: Ctx }) {
   return (
     <div className="screen">
       <div className="greet">Bills & dues</div>
-      {sorted.length === 0 && <div className="empty">No bills yet. Add a credit-card, electricity, DTH, gas, mobile or subscription bill.</div>}
+      {sorted.length === 0 && <div className="empty">No pending bills. Bills in your bank or biller SMS and emails (amount and due date) show up here by themselves, or add one yourself.</div>}
       {sorted.map((b) => (
         <div key={b.id} className="card" style={{ opacity: b.paid ? 0.55 : 1 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontWeight: 700 }}>{b.name}</div>
-              <div className="sub">{b.type.replace('_', ' ')} · Due {b.dueDate} · {fmtINR(b.amount)}</div>
+              <div className="sub">{fmtINR(b.amount)} due on {fmtDue(b.dueDate)}{b.minDue ? ` · minimum ${fmtINR(b.minDue)}` : ''} · {b.type.replace('_', ' ')}{b.auto ? ' · found in SMS/email' : ''}</div>
             </div>
             <button
               className="btn-small" style={b.paid ? undefined : { background: 'var(--accent)', color: 'var(--onaccent)', border: 'none', flexShrink: 0 }}
@@ -649,12 +654,12 @@ export function BillsScreen({ ctx }: { ctx: Ctx }) {
             <option value="subscription">Subscription</option>
             <option value="other">Other</option>
           </select>
-          <input className="input" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className="input" placeholder={`Amount ${curSym()}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
           <button
             className="btn-primary"
             onClick={() => {
-              const n = parseFloat(amount.replace(/[₹,\s]/g, ''));
+              const n = parseFloat(amount.replace(/[^\d.]/g, ''));
               if (!name.trim() || isNaN(n)) return;
               ctx.update((d) => ({ ...d, bills: [...d.bills, { id: Math.random().toString(36).slice(2, 10), name: name.trim(), type, amount: n, dueDate: due, paid: false }] }));
               setName(''); setAmount(''); setShowForm(false);
@@ -688,6 +693,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
+    { label: '💱 Currency & converter', sub: 'App currency, live rates: USD ⇄ INR, EUR, CNY…', screen: 'currency' },
     { label: '🔐 Google account', sub: 'Sign in, Gmail accounts to read, Drive backup', screen: 'google' },
   ];
   return (
@@ -707,7 +713,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.17 (build 30). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.18 (build 31). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

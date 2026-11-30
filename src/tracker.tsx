@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { curSym } from './currency';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { DB, Tracker } from './types';
@@ -86,7 +87,7 @@ export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
         <div className="greet">{db.trackers.some((x) => x.id === form.id) ? 'Edit tracker' : 'New tracker'}</div>
         <div className="card">
           <input className="input" placeholder="Name (Tiffin, Milk, Newspaper…)" value={form.name} onChange={(e) => set({ name: e.target.value })} />
-          <input className="input" inputMode="decimal" placeholder="Price per time (optional, ₹)" value={form.price ? String(form.price) : ''} onChange={(e) => set({ price: parseFloat(e.target.value) || undefined })} />
+          <input className="input" inputMode="decimal" placeholder={`Price per time (optional, ${curSym()})`} value={form.price ? String(form.price) : ''} onChange={(e) => set({ price: parseFloat(e.target.value) || undefined })} />
           <div className="sub" style={{ marginTop: 8 }}>Start counting from</div>
           <input className="input" type="month" value={form.start || curMonth()} onChange={(e) => set({ start: e.target.value || curMonth() })} />
           <div className="sub" style={{ marginTop: 8 }}>How many times a day?</div>

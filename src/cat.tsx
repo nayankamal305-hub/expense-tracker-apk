@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { curSym } from './currency';
 import { DB } from './types';
 import { allCategories, categoryColor } from './store';
 
@@ -56,7 +57,7 @@ export function NewCategorySheet({ db, update, close, onCreated }: { db: DB; upd
           <span className="sub">Colour for charts</span>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="cat-icon" style={{ width: 30, height: 30, fontSize: 17, background: color + '33', borderColor: color + '88' }}>{icon}</span>{name.trim() || 'Preview'}</span>
         </div>
-        <input className="input" style={{ marginTop: 8 }} placeholder="Monthly budget ₹ (optional)" inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} />
+        <input className="input" style={{ marginTop: 8 }} placeholder={`Monthly budget ${curSym()} (optional)`} inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} />
         {msg && <div className="notice" style={{ marginTop: 8 }}>{msg}</div>}
         <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={add}>Add category</button>
         <button className="btn-small" style={{ marginTop: 8 }} onClick={close}>Cancel</button>

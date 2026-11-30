@@ -3,6 +3,7 @@ import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, notTxnReason, trustedMailSender, trustedNotif } from './parse';
+import { noteBillText, trustedBillSMS, trustedBillNotif } from './bills';
 import { isDup, richness, fingerprints } from './dedupe';
 import { looksLikeAlert, noteMailStatus, receivedDate } from './google';
 import type { GmailUpgrade } from './google';
@@ -70,6 +71,8 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     const isShare = m.source.startsWith('share:');
     const isEmail = m.source.startsWith('notif:') || m.source.startsWith('gmailapi:') || isShare;
     const text = isEmail ? cleanText(`${m.title || ''}. ${m.body}`) : m.body;
+    if (!isEmail) noteBillText(text, m.sender || '', m.ts || Date.now(), trustedBillSMS(m.sender || '') || looksLikeBankSMS(m.body, m.sender || ''));
+    else if (m.source.startsWith('notif:')) noteBillText(text, m.title || '', m.ts || Date.now(), trustedBillNotif(m.source, m.title || '', m.body, db.emailSenders));
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
     if (isEmail && !isShare && !looksLikeAlert(text)) continue;

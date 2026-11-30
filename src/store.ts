@@ -30,14 +30,9 @@ export function parseDate(s: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
+/** Formats money in the app currency (name kept from when it was INR only). */
 export function fmtINR(n: number): string {
-  const neg = n < 0;
-  const abs = Math.abs(Math.round(n));
-  const s = String(abs);
-  const last3 = s.slice(-3);
-  const rest = s.slice(0, -3);
-  const grouped = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
-  return (neg ? '-₹' : '₹') + (rest ? grouped + ',' + last3 : last3);
+  return formatMoney(n);
 }
 
 export function emptyDB(): DB {
@@ -66,6 +61,7 @@ export function emptyDB(): DB {
   };
 }
 
+import { formatMoney } from './currency';
 import { reparseSaved } from './parse';
 import { dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
 import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';

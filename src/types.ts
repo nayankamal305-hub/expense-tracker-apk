@@ -58,6 +58,11 @@ export interface Bill {
   amount: number;
   dueDate: string; // YYYY-MM-DD
   paid: boolean;
+  minDue?: number;
+  auto?: boolean; // found automatically in an SMS / email
+  issuer?: string;
+  last4?: string;
+  addedOn?: string;
 }
 
 export interface Account {

@@ -217,4 +217,24 @@ public class SmsInboxPlugin extends Plugin {
         getContext().startActivity(i);
         call.resolve();
     }
+
+    @PluginMethod
+    public void batteryStatus(PluginCall call) {
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
+        JSObject res = new JSObject();
+        res.put("unrestricted", pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openBatterySettings(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(i); } catch (Exception e) {
+            Intent j = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getContext().getPackageName()));
+            j.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(j);
+        }
+        call.resolve();
+    }
 }

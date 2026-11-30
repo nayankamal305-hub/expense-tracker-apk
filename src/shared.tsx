@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { curSym } from './currency';
 import { DB } from './types';
 import { fmtINR, dayLabel, timeOf } from './store';
 import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, feedKey, Joined, GroupData, GPay, GSplit } from './cloud';
@@ -39,7 +40,7 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
         <div className="card">
           <div className="card-title">Add an expense (split equally, you paid)</div>
           <input className="input" placeholder="What for (e.g. Dinner)" value={m} onChange={(e) => setM(e.target.value)} />
-          <input className="input" placeholder="Amount ₹" inputMode="decimal" value={a} onChange={(e) => setA(e.target.value)} />
+          <input className="input" placeholder={`Amount ${curSym()}`} inputMode="decimal" value={a} onChange={(e) => setA(e.target.value)} />
           <input className="input" placeholder="Description (optional)" value={n} onChange={(e) => setN(e.target.value)} />
           <button className="btn-primary" disabled={busy} onClick={() => { const v = parseFloat(a); if (!m.trim() || !(v > 0)) { setErr('Enter what for and an amount.'); return; } run(async () => { await addGroupExpense(gid, d, me, m.trim(), v, n.trim()); setAdd(false); setM(''); setA(''); setN(''); }); }}>Save</button>
         </div>
