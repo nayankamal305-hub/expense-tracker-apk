@@ -107,13 +107,13 @@ export default function App() {
   dbRef.current = db;
   // one-time, after the first screen is drawn: names of saved SMS / emails are re-read with the "text before RRN" rule (hand-edited names stay). Undo is offered.
   useEffect(() => {
-    if (localStorage.getItem('names_rederive_v1948')) return;
+    if (localStorage.getItem('names_rederive_v1949')) return;
     const id = setTimeout(() => {
       const { changes } = rederiveNames(dbRef.current);
-      try { localStorage.setItem('names_rederive_v1948', '1'); } catch { /* ignore */ }
+      try { localStorage.setItem('names_rederive_v1949', '1'); } catch { /* ignore */ }
       if (!changes.length) return;
       const to = new Map(changes.map((c) => [c.id, c])); const prev = new Map(changes.map((c) => [c.id, c]));
-      update((d) => ({ ...d, txns: d.txns.map((t) => (to.has(t.id) && !t.renamed ? (to.get(t.id)!.toTransfer ? { ...t, merchant: to.get(t.id)!.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: to.get(t.id)!.to }) : t)) }));
+      update((d) => ({ ...d, txns: d.txns.map((t) => (to.has(t.id) ? (to.get(t.id)!.toTransfer ? { ...t, merchant: to.get(t.id)!.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: to.get(t.id)!.to }) : t)) }));
       showToast({ text: `Re-read ${changes.length} names from your alerts (text before RRN)${changes.some((c) => c.toTransfer) ? `, ${changes.filter((c) => c.toTransfer).length} own-account moves set to Transfer` : ''}.`, revert: () => { update((d) => ({ ...d, txns: d.txns.map((t) => (prev.has(t.id) ? { ...t, merchant: prev.get(t.id)!.prev, kind: prev.get(t.id)!.prevKind as any, category: prev.get(t.id)!.prevCat, renamed: true } : t)) })); setCatToast(null); } }, 15000);
     }, 1500);
     return () => clearTimeout(id);

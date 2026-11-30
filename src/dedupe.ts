@@ -1,4 +1,4 @@
-import { detailText, extractMerchant } from './parse';
+import { detailText, extractMerchant, nameBeforeRrn } from './parse';
 
 export interface DupItem {
   id?: string;
@@ -125,6 +125,7 @@ const usable = (name: string) => { const k = nameKey(name); return k.length >= 2
 export function strictIds(t: { orig?: string; kind?: string }): string[] {
   if (!t.orig) return [];
   try {
+    const r = nameBeforeRrn(t.orig); if (r) return [nameKey(r)]; // the name written before RRN decides, a stale rule for another word of the alert (e.g. the trailing "From Bhim") cannot take over
     const m = extractMerchant(t.orig, t.kind === 'income');
     const k = nameKey(m);
     if (!m || k.length < 2 || WEAK_NAME.test(m.trim()) || GENERIC.test(m.trim())) return [];

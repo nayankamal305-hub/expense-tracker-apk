@@ -292,3 +292,5 @@ button { -webkit-user-select: none; user-select: none; touch-action: manipulatio
 [data-compact="1"] .txn-row { padding-top: 6px; padding-bottom: 6px; }
 .chip.on { background: var(--accent); color: var(--onaccent); }
 .txn-row { content-visibility: auto; contain-intrinsic-size: auto 76px; } /* off-screen rows are not drawn: smoother long lists */
+
+.kv > span { flex: 0 0 auto; min-width: max-content; overflow-wrap: normal; } .kv b { white-space: normal; min-width: 0; overflow-wrap: anywhere; } /* long values (e-mail address) wrap, the label never breaks letter by letter */

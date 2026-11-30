@@ -27,14 +27,15 @@ export function findIncomeFixes(db: DB): Fix[] {
     const kindBad = t.kind !== wantKind && t.kind !== 'transfer';
     const sameName = nameKey(p.merchant) === nameKey(t.merchant);
     const parsedWeakOverSpecific = weak(p.merchant) && !weak(t.merchant);
+    const fromAlertName = !!t.renamed && nameKey(t.orig || '').includes(nameKey(t.merchant)); // 'renamed' set by an old bulk rename: the name is just a piece of the alert text, not a name he typed
     const junkSaved = /^(help|e\.?bank|support|customer care|team slice|slice|slice bank|slice help)$/i.test(t.merchant.trim()) || (!t.renamed && p.kind === 'income' && !weak(t.merchant) && nameKey(t.orig || '').length > 0 && !nameKey(t.orig || '').includes(nameKey(t.merchant)));
-    const nameBad = !sameName && (junkSaved || !(parsedWeakOverSpecific && !bulk.has(t.id)) && (!t.renamed || bulk.has(t.id)));
+    const nameBad = !sameName && (junkSaved || !(parsedWeakOverSpecific && !bulk.has(t.id)) && (!t.renamed || bulk.has(t.id) || fromAlertName));
     const refundBad = t.kind === 'income' && t.category === 'Refund' && p.category !== 'Refund';
-    const catBad = bulk.has(t.id) && t.category !== p.category && t.category !== 'Salary';
+    const catBad = false; // a name fix never changes the category he has (only a wrong Refund label or a Transfer does)
     if (!kindBad && !nameBad && !refundBad && !catBad) continue;
     const toName = nameBad ? p.merchant : t.merchant;
     const keepCat = !!t.userCat && !kindBad && !bulk.has(t.id) && !refundBad;
-    const toCat = keepCat ? t.category : p.category;
+    const toCat = keepCat || (nameBad && !kindBad && !refundBad && !catBad) ? t.category : p.category; // a name fix alone keeps the category he has
     const why = kindBad ? (wantKind === 'transfer' ? 'money moved between your own accounts, not income or spending' : `the message says ${wantKind === 'income' ? 'received' : 'paid'}, but it is saved as ${t.kind}`) : nameBad ? 'name does not match the message' : 'category does not match the message';
     out.push({ id: t.id, from: t.merchant, fromCat: t.category, to: toName, toCat, amount: t.amount, date: t.date, why, toKind: kindBad ? wantKind : undefined });
   }
@@ -57,7 +58,8 @@ export interface Rederived { id: string; prev: string; to: string; prevKind: str
 export function rederiveNames(db: DB): { changes: Rederived[] } {
   const changes: Rederived[] = [];
   for (const t of db.txns) {
-    if (t.renamed || !t.orig || (t.source !== 'sms' && t.source !== 'email')) continue;
+    if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) continue;
+    if (t.renamed && !nameKey(t.orig).includes(nameKey(t.merchant))) continue; // typed by hand (not a piece of the alert): stays
     const n = nameBeforeRrn(t.orig);
     if (!n) continue;
     const toTransfer = isOwnLoose(n) && t.kind !== 'transfer'; // the name before RRN is the user: own-account move, counted in neither expense nor income

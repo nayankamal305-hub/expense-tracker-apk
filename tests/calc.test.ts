@@ -378,3 +378,10 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 })();
+
+{
+  const ml = 'Received \u20b950 in your slice account. Hi Kamal, You have received \u20b950 via UPI in your slice bank account xx9457. Avl Bal \u20b97,346.83\nTransaction date\n29-Nov-26\nFrom\nPrathmesh Ganesh Sikwal\nRRN\n633370725113\nFrom Bhim';
+  const nm = (x: string) => parseBankSMS(x)?.merchant;
+  console.log((nm(ml) === 'Prathmesh Ganesh Sikwal' ? 'PASS' : 'FAIL') + ' real Slice email: From / name / RRN / number on separate lines, trailing From Bhim ignored');
+  console.log((nm(ml.replace(/\n/g, ' ')) === 'Prathmesh Ganesh Sikwal' ? 'PASS' : 'FAIL') + ' same mail flattened to one line (notification)');
+}
