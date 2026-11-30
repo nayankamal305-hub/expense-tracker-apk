@@ -62,6 +62,22 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Verify the APK (signature schemes, manifest)
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          echo "build-tools: $BT"
+          $BT/apksigner verify -v --print-certs android/app/build/outputs/apk/debug/app-debug.apk | head -12
+          $BT/aapt dump badging android/app/build/outputs/apk/debug/app-debug.apk | grep -E "^package|sdkVersion|targetSdk"
+          unzip -tq android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Alternate downloads (named APK, zipped APK, checksum)
+        run: |
+          cd android/app/build/outputs/apk/debug
+          cp app-debug.apk ExpenseTracker.apk
+          zip -q ExpenseTracker-apk.zip ExpenseTracker.apk
+          sha256sum app-debug.apk | cut -d' ' -f1 > sha256.txt
+          ls -l
+
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
@@ -71,6 +87,6 @@ jobs:
       - name: Publish test release with APK
         run: |
           TAG="test-build-${{ github.run_number }}"
-          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
+          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/ExpenseTracker.apk android/app/build/outputs/apk/debug/ExpenseTracker-apk.zip android/app/build/outputs/apk/debug/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
