@@ -160,8 +160,6 @@ export default function App() {
         const full = !localStorage.getItem('gmail_backfill_v198') && accts.length > 0; // once: read the last 12 months to complete old items
         let fullOk = true;
         for (const acc of accts) {
-          if ((await tokenState(acc)) !== 'ok') { fullOk = false; }
-          if ((await tokenState(acc)) !== 'ok') { await noteMailStatus({ email: acc, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: open Email auto-sync and tap Sign in again' }); continue; }
           const r = await syncGmailAccount(dbRef.current, acc, full ? 365 : undefined);
           if (r.error) fullOk = false;
           if (r.upgrades.length) setDb((d) => applyUpgrades(d, r.upgrades));

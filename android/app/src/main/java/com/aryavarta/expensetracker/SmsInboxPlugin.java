@@ -176,9 +176,10 @@ public class SmsInboxPlugin extends Plugin {
     @PluginMethod
     public void gmailToken(PluginCall call) {
         final String email = call.getString("email", "");
+        final String stale = call.getString("stale", "");
         new Thread(() -> {
             try {
-                String t = BgWorker.token(getContext(), email);
+                String t = BgWorker.token(getContext(), email, stale);
                 JSObject r = new JSObject();
                 if (t == null) r.put("needsUser", true); else r.put("token", t);
                 call.resolve(r);

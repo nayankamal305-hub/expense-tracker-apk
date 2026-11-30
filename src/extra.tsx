@@ -475,7 +475,7 @@ export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) =>
         );
       })}
       <div className="sub" style={{ marginTop: 8 }}>The app reads only the Gmail account(s) listed here. Slice mail must arrive in one of them. Use "Add Gmail account" and choose the Gmail where bank mail arrives (ending 1657).</div>
-      <div className="sub" style={{ marginTop: 4 }}>{pending > 0 ? `${pending} item(s) came only from a Gmail notification preview and are waiting for their full email.` : 'No items are waiting for full email details.'}</div>
+      <div className="sub" style={{ marginTop: 4 }}>{pending > 0 ? `${pending} item(s) were added from a Gmail notification (amount and bank sender are already in your list). The full email details are filled in when the email is read.` : 'No items are waiting for full email details.'}</div>
       {msg && <div className="sub" style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{msg}</div>}
       <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={syncNow}>{busy ? 'Checking…' : 'Sync now (last 7 days)'}</button>
       <button className="btn-small" style={{ marginTop: 8, marginLeft: 6 }} disabled={busy || db.gmailAccounts.length >= 3} onClick={async () => { setBusy(true); try { const r = await googleSignIn(true); if (r.email !== loginNow && !db.gmailAccounts.includes(r.email)) update((d) => ({ ...d, gmailAccounts: [...d.gmailAccounts, r.email] })); setMsg(`Added ${r.email}. Tap Sync now.`); } catch (e: any) { setMsg(`Problem: ${String(e?.message || e).slice(0, 140)}`); } setBusy(false); setTick((x) => x + 1); }}>+ Add Gmail account</button>

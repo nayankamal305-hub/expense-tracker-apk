@@ -33,6 +33,11 @@ public class BgWorker extends Worker {
 
     public BgWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
 
+    static String token(Context c, String email, String stale) throws Exception {
+        if (stale != null && !stale.isEmpty()) { try { com.google.android.gms.auth.GoogleAuthUtil.clearToken(c, stale); } catch (Exception e) { /* ignore */ } }
+        return token(c, email);
+    }
+
     static String token(Context c, String email) throws Exception {
         List<Scope> scopes = Arrays.asList(
             new Scope("https://www.googleapis.com/auth/gmail.readonly"),

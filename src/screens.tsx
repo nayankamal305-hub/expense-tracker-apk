@@ -1,6 +1,6 @@
 import { getTheme, setTheme, Theme } from './theme';
 import { curSym } from './currency';
-import { PermCard } from './permCard';
+import { PermCard, ReconnectCard } from './permCard';
 import { memo, useMemo, useState } from 'react';
 import {
   DB,
@@ -162,6 +162,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
     <div className="screen">
       <div className="greet">Hi {firstName(getProfile()?.name || '')} 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
+      <ReconnectCard />
       <PermCard />
 
       <div className="card hero">
@@ -713,7 +714,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.19 (build 32). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.20 (build 33). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

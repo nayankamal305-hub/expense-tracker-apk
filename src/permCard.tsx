@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { reconnectList, reconnectAccount } from './google';
 import { SmsInbox, isNative, smsPermission, askSmsPermission, notifAccess } from './autosync';
 
 /** Shown on Home when automatic reading is not fully switched on: tells exactly what is missing and opens the right settings page. */
@@ -64,6 +65,40 @@ export function PermCard() {
         </div>
       )}
       {msg && <div className="sub" style={{ marginTop: 8 }}>{msg}</div>}
+    </div>
+  );
+}
+
+/** Gmail sign-in expired and could not be renewed silently: one clear Reconnect button (and Google's chooser opens by itself, at most every 12 hours). */
+export function ReconnectCard() {
+  const [need, setNeed] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  async function check() { setNeed(await reconnectList()); }
+  async function go() {
+    setBusy(true); setMsg('');
+    try { const e = await reconnectAccount(); setMsg(`Reconnected ${e}.`); window.dispatchEvent(new Event('et-gmail-now')); } catch (e: any) { setMsg(`Google said: ${String(e?.message || e).slice(0, 120)}`); }
+    setBusy(false); check();
+  }
+  useEffect(() => {
+    if (!isNative()) return;
+    check();
+    const t = setInterval(check, 5000);
+    const auto = setTimeout(async () => {
+      const l = await reconnectList();
+      const last = Number(localStorage.getItem('et_reconnect_prompt') || 0);
+      if (l.length && Date.now() - last > 12 * 3600 * 1000) { localStorage.setItem('et_reconnect_prompt', String(Date.now())); go(); }
+    }, 6000);
+    return () => { clearInterval(t); clearTimeout(auto); };
+    // eslint-disable-next-line
+  }, []);
+  if (!isNative() || (need.length === 0 && !msg)) return null;
+  return (
+    <div className="card" style={{ border: '1px solid var(--accent)' }}>
+      <div className="card-title">Gmail needs to reconnect</div>
+      {need.length > 0 && <div className="sub">Google ended the sign-in for {need.join(' and ')}. Bank emails are not being read until you reconnect. Tap the button and pick the account{need.length > 1 ? 's (one at a time)' : ''}.</div>}
+      {need.length > 0 && <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={go}>{busy ? 'Opening Google…' : 'Reconnect Gmail'}</button>}
+      {msg && <div className="sub" style={{ marginTop: 6 }}>{msg}</div>}
     </div>
   );
 }

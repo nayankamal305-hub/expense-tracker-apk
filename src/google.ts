@@ -31,11 +31,11 @@ export async function getLoginEmail(): Promise<string | null> {
 }
 
 /** Ask Google Play services for a fresh token of an already-authorised account (no screen). Null when the user has to sign in again. */
-async function refreshSilently(email: string): Promise<string | null> {
+async function refreshSilently(email: string, stale?: string): Promise<string | null> {
   try {
     const { SmsInbox, isNative } = await import('./autosync');
     if (!isNative()) return null;
-    const r = await SmsInbox.gmailToken({ email });
+    const r = await SmsInbox.gmailToken({ email, stale: stale || '' });
     if (!r?.token) return null;
     const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
     a[email.toLowerCase()] = { token: r.token, exp: Date.now() + 50 * 60 * 1000 };
@@ -48,15 +48,17 @@ export async function tokenState(email: string): Promise<'ok' | 'expired' | 'non
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   const s = a[email.toLowerCase()];
   if (!s) return 'none';
-  if (s.exp > Date.now() + 60000) return 'ok';
-  return (await refreshSilently(email)) ? 'ok' : 'expired';
+  if (s.exp > Date.now() + 600000) return 'ok';
+  return (await refreshSilently(email)) ? 'ok' : s.exp > Date.now() + 30000 ? 'ok' : 'expired';
 }
 
 export async function getToken(email: string): Promise<string | null> {
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   const s = a[email.toLowerCase()];
-  if (s && s.exp > Date.now() + 30000) return s.token;
-  return s ? await refreshSilently(email) : null;
+  if (s && s.exp > Date.now() + 600000) return s.token;
+  if (!s) return null;
+  const fresh = await refreshSilently(email);
+  return fresh || (s.exp > Date.now() + 30000 ? s.token : null);
 }
 
 export interface MailLogRow { s: string; f: string; v: string }
@@ -173,9 +175,41 @@ export interface GmailUpgrade { id: string; orig: string; origFrom: string; merc
 export interface GmailResult { email: string; read: number; found: number; items: ReviewItem[]; upgrades: GmailUpgrade[]; error?: string }
 
 /** Read bank transaction emails of ONE signed-in account straight from the Gmail API. */
+const PREF_RECONNECT = 'gmail_reconnect_v1';
+export async function reconnectList(): Promise<string[]> { return readJSON<string[]>(PREF_RECONNECT, []); }
+async function setReconnect(email: string, need: boolean) {
+  const l = (await reconnectList()).filter((e) => e !== email.toLowerCase());
+  if (need) l.push(email.toLowerCase());
+  await writeJSON(PREF_RECONNECT, l);
+}
+/** Interactive sign-in (Google's own chooser) for an account whose token expired and could not be renewed silently. */
+export async function reconnectAccount(): Promise<string> {
+  const r = await googleSignIn(false);
+  await setReconnect(r.email, false);
+  const l = await reconnectList();
+  // a token for this account is fresh now; the other flagged accounts stay flagged until they are reconnected too
+  void l;
+  return r.email;
+}
+
+/** Sync with automatic recovery: a rejected (401) token is thrown away, a new one is requested silently and the read is retried once. */
 export async function syncGmailAccount(db: DB, email: string, days?: number): Promise<GmailResult> {
+  let r = await syncGmailOnce(db, email, days);
+  if (r.error === 'SIGN_IN_NEEDED') {
+    const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+    const stale = a[email.toLowerCase()]?.token;
+    delete a[email.toLowerCase()];
+    await writeJSON(PREF_ACCOUNTS, a);
+    const fresh = await refreshSilently(email, stale);
+    if (fresh) r = await syncGmailOnce(db, email, days);
+  }
+  if (r.error === 'SIGN_IN_NEEDED') await setReconnect(email, true); else await setReconnect(email, false);
+  return r;
+}
+
+async function syncGmailOnce(db: DB, email: string, days?: number): Promise<GmailResult> {
   const token = await getToken(email);
-  if (!token) { await noteMailStatus({ email, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: tap Sign in again' }); return { email, read: 0, found: 0, items: [], upgrades: [], error: 'SIGN_IN_NEEDED' }; }
+  if (!token) { await noteMailStatus({ email, read: 0, found: 0, completed: 0, error: 'Google sign-in expired: tap Reconnect on the Home screen' }); return { email, read: 0, found: 0, items: [], upgrades: [], error: 'SIGN_IN_NEEDED' }; }
   const last = await readJSON<Record<string, number>>(PREF_LAST, {});
   const hasNotif = [...db.txns, ...db.review].some((t) => (t.origFrom || '').startsWith('Gmail notification'));
   let sinceMs = days ? Date.now() - days * 86400000 : last[email] ? last[email] - 3600000 : Date.now() - 30 * 86400000;
@@ -241,7 +275,7 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
     await writeJSON(PREF_LAST, last);
     await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, as, log });
   } catch (e: any) {
-    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, as, log, error: String(e?.message || e).slice(0, 160) });
+    await noteMailStatus({ email, read, found: items.length, completed: upgrades.length, as, log, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'Google sign-in expired: tap Reconnect on the Home screen' : String(e?.message || e).slice(0, 160) });
     return { email, read, found: items.length, items, upgrades, error: String(e?.message) === 'TOKEN_EXPIRED' ? 'SIGN_IN_NEEDED' : String(e?.message || e) };
   }
   return { email, read, found: items.length, items, upgrades };
