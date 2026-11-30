@@ -37,7 +37,8 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
   const kind = detectKind(text);
   const isCredit = kind === 'income';
-  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text, body) : 'Bank debit');
+  const rrnName = isCredit ? nameBeforeRrn(body) : '';
+  const merchant = (rrnName || extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text, body) : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
   let date = todayStr();
@@ -56,6 +57,23 @@ export function parseBankSMS(body: string): ParsedTxn | null {
 
   const transfer = isOwnTransfer(merchant, text);
   return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
+}
+
+/** Income emails: the payer is the text right before the RRN (same line, or the line above), without a leading "From". "From" can occur many times in a mail, RRN once. */
+export function nameBeforeRrn(raw: string): string {
+  const lines = String(raw || '').split(/\r?\n/).map((x) => x.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(.*?)\bRRN\b\s*:?\s*\d/i);
+    if (!m) continue;
+    let pre = m[1].trim();
+    if (!pre) { let j = i - 1; while (j >= 0 && !lines[j]) j--; pre = j >= 0 ? lines[j] : ''; }
+    pre = pre.split(/\bvia UPI\b\.?|[.:](?:\s|$)|\bTransaction\b/i).pop()!.trim();
+    pre = pre.replace(/^(?:received\s+)?(?:from|by|sender|payer|remitter)\b\s*:?\s*/i, '');
+    const n = cleanName(pre);
+    if (n.length < 2 || /^\d+$/.test(n) || /^(?:rs\.?|inr|₹)\s*\d/i.test(n) || NOISE.test(n.split(' ')[0]) || /@/.test(pre)) return '';
+    return /^(?:npci|bhim)\b/i.test(n) ? n.toUpperCase().replace(/^NPCI BHIM$/, 'NPCI BHIM') : titleCase(n);
+  }
+  return '';
 }
 
 let EXTRA_OWN: string[] = [];
