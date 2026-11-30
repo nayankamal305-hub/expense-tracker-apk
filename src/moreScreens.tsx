@@ -404,7 +404,17 @@ export function AccountsScreen({ ctx }: { ctx: MoreCtx }) {
               <div style={{ fontWeight: 700 }}>{a.name}</div>
               <div className="sub">{a.type === 'fd' ? 'Fixed deposit' : a.type} · {fmtINR(a.balance)}</div>
             </div>
-            <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, accounts: d.accounts.filter((x) => x.id !== a.id) }))}>✕</button>
+            <button className="icon-btn" onClick={() => { if (confirm(`Delete ${a.name}? Its balance leaves the total. Transactions are not touched.`)) ctx.update((d) => ({ ...d, accounts: d.accounts.filter((x) => x.id !== a.id) })); }}>✕</button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+            <button className="btn-small" onClick={() => { const v = prompt('Account name', a.name); if (v && v.trim()) ctx.update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === a.id ? { ...x, name: v.trim().slice(0, 40) } : x)) })); }}>Rename</button>
+            <button className="btn-small" onClick={() => { const t = prompt('Type: bank, card, wallet or fd', a.type); if (t && ['bank', 'card', 'wallet', 'fd'].includes(t.trim().toLowerCase())) ctx.update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === a.id ? { ...x, type: t.trim().toLowerCase() as any } : x)) })); }}>Change type</button>
+            {db.accounts.length > 1 && (
+              <select className="btn-small" value="" onChange={(e) => { const to = e.target.value; if (!to) return; const tgt = db.accounts.find((x) => x.id === to); if (tgt && confirm(`Merge ${a.name} into ${tgt.name}? The balances are added together.`)) ctx.update((d) => ({ ...d, accounts: d.accounts.filter((x) => x.id !== a.id).map((x) => (x.id === to ? { ...x, balance: Math.round((x.balance + a.balance) * 100) / 100 } : x)) })); }}>
+                <option value="">Merge into…</option>
+                {db.accounts.filter((x) => x.id !== a.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            )}
           </div>
           <button
             className="btn-small"

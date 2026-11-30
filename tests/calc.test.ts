@@ -4,13 +4,17 @@ import { balances, GroupData } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
 import { isDup, dedupeList, mergeBackup } from '../src/dedupe';
-import { summarize } from '../src/accounts';
+import { summarize, assignAccounts } from '../src/accounts';
+import { filterTxns, toRows, totals, buildCSV, buildPDF, buildXLSX, buildJSON } from '../src/exportCore';
+import { setSettings } from '../src/settings';
+import * as fs from 'fs';
 
 let pass = 0, fail = 0;
 const out: string[] = [];
 function t(name: string, ok: boolean, info = '') { if (ok) pass++; else fail++; out.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' :: ' + info}`); }
 const eq = (name: string, a: any, b: any) => t(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
 
+(async () => {
 // --- SMS parsing
 const s1 = parseBankSMS('Rs.1,250.50 debited from A/c XX1234 on 12-11-26 to VPA zomato@icici. UPI Ref 123456789012. -SBI');
 t('sms debit amount', !!s1 && s1.amount === 1250.5 && s1.kind === 'expense', JSON.stringify(s1));
@@ -132,5 +136,54 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('unreadable v2 falls back to the old copy, no data lost', loadDB().txns.length, 3);
   t('unreadable v2 text is kept', mem['et_data_v2_unreadable'] === '{broken');
 }
+// --- v1.9.29: accounts edit / merge / hide
+{
+  const mk = (id: string, bank: string, digits: string, extra = '') => ({ id, kind: 'expense', amount: 100, merchant: 'm' + id, category: 'Food & Dining', date: '2026-02-0' + id, source: 'sms', orig: `Rs 100 debited from A/c XX${digits} ${extra}`, origFrom: bank, createdAt: Number(id) } as any);
+  const tx = [mk('1', 'AX-CBSSBI-S', '1234'), mk('2', 'JX-SLCBNK-S', '5678', 'slice credit card'), mk('3', 'JK-YESBNK-S', '9999')];
+  const base = summarize(tx);
+  t('three different banks give three accounts', base.length === 3, base.map((a) => a.label).join('|'));
+  const k = base.map((a) => a.key);
+  const merged = summarize(tx, { [k[1]]: { mergeInto: k[0] } });
+  eq('merge: one fewer account', merged.length, 2);
+  eq('merge: merged count adds up, nothing deleted', merged.reduce((a, x) => a + x.count, 0), 3);
+  eq('merge: totals add up', merged.reduce((a, x) => a + x.spent, 0), 300);
+  const renamed = summarize(tx, { [k[0]]: { name: 'Salary' } });
+  t('rename shows the new name', renamed.some((a) => a.label === 'Salary'));
+  const hid = summarize(tx, { [k[2]]: { hidden: true } });
+  eq('hide removes it from the list', hid.length, 2);
+  eq('hide keeps every transaction', tx.length, 3);
+  const loop = summarize(tx, { [k[0]]: { mergeInto: k[1] }, [k[1]]: { mergeInto: k[0] } });
+  t('merge loop does not hang or lose transactions', loop.reduce((a, x) => a + x.count, 0) === 3);
+  // export filters
+  const dbx: any = { ...emptyDB(), txns: [...tx, { id: '9', kind: 'income', amount: 0.3, merchant: 'Pay', category: 'Salary', date: '2026-03-01', createdAt: 9 }, { id: '8', kind: 'expense', amount: 0.1, merchant: '=cmd', category: 'Other', date: '2026-03-02', createdAt: 8 }] };
+  const all = filterTxns(dbx, { kind: 'all', cats: [], from: '', to: '', acct: '' });
+  eq('export all', all.txns.length, 5);
+  eq('export category filter', filterTxns(dbx, { kind: 'all', cats: ['Salary'], from: '', to: '', acct: '' }).txns.length, 1);
+  eq('export date filter', filterTxns(dbx, { kind: 'all', cats: [], from: '2026-03-01', to: '2026-03-31', acct: '' }).txns.length, 2);
+  eq('export type filter', filterTxns(dbx, { kind: 'income', cats: [], from: '', to: '', acct: '' }).txns.length, 1);
+  eq('export account filter', filterTxns(dbx, { kind: 'all', cats: [], from: '', to: '', acct: k[0] }).txns.length, 1);
+  eq('export no-account filter', filterTxns(dbx, { kind: 'all', cats: [], from: '', to: '', acct: '__none' }).txns.length, 2);
+  const tt = totals(all.txns);
+  eq('export totals exact in paise', [tt.expense, tt.income, tt.net], [300.1, 0.3, -299.8]);
+  const rows = toRows(all.txns, all.accounts);
+  const csv = buildCSV(rows);
+  t('csv: header, one line per row, formula text quoted', csv.split('\r\n').length === 6 && csv.includes("\"'=cmd\""), csv.split('\r\n')[1]);
+  eq('json: numbers', JSON.parse(buildJSON(rows)).map((r: any) => r.amount).sort((a: number, b: number) => a - b), [0.1, 0.3, 100, 100, 100]);
+  const pdf = buildPDF(rows, all.txns, { kind: 'all', cats: [], from: '', to: '', acct: '' });
+  fs.writeFileSync('/tmp/sample.pdf', pdf);
+  t('pdf: header and size', new TextDecoder().decode(pdf.slice(0, 8)).startsWith('%PDF-1.4') && pdf.length > 800);
+  const big = Array.from({ length: 120 }, (_, i) => ({ ...rows[0], merchant: 'Shop ' + i + ' (test) \\ ₹ ünï', amount: String(i + 0.5) }));
+  fs.writeFileSync('/tmp/big.pdf', buildPDF(big, all.txns, { kind: 'all', cats: [], from: '', to: '', acct: '' }));
+  const x = await buildXLSX(rows, all.txns); fs.writeFileSync('/tmp/sample.xlsx', x);
+  t('xlsx: zip signature', x[0] === 0x50 && x[1] === 0x4b);
+  // show paise setting
+  setSettings({ decimals: true });
+  eq('paise shown: ₹1,234.50', formatMoney(1234.5, 'INR'), '₹1,234.50');
+  eq('paise shown: small', formatMoney(0.07, 'INR'), '₹0.07');
+  eq('paise shown: lakh', formatMoney(1234567.89, 'INR'), '₹12,34,567.89');
+  setSettings({ decimals: false });
+  eq('paise off: rounds', formatMoney(1234.5, 'INR'), '₹1,235');
+}
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+})();

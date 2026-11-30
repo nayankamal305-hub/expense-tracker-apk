@@ -1,3 +1,4 @@
+import { getSettings } from './settings';
 import { Preferences } from '@capacitor/preferences';
 import { noteBillText, trustedBillSender } from './bills';
 import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender, BANK_DOMAINS, senderDomain } from './parse';
@@ -357,7 +358,7 @@ export async function pushBackgroundConfig(db: DB): Promise<void> {
     const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
     const accounts = Object.keys(a);
     if (login && db.txns.length > 0) await SmsInbox.writeSnapshot({ json: JSON.stringify(withPrefs(db)) });
-    await SmsInbox.configureBackground({ login, enabled: db.autoBackup, backupTime: db.backupTime || '02:00', accounts, senders: db.emailSenders });
+    await SmsInbox.configureBackground({ login, enabled: db.autoBackup, backupTime: db.backupTime || '02:00', accounts, senders: db.emailSenders, mailEvery: getSettings().mailEvery });
   } catch { /* native only */ }
 }
 

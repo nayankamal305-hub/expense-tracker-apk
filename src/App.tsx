@@ -24,6 +24,9 @@ import { guessCategory, shortDesc } from './parse';
 import { payeeKey, isDup, ingestFields, applyPayeeRename, undoRename, NameChange, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { LockSettings } from './lock';
+import { ExportScreen } from './exportScreen';
+import { SettingsScreen } from './settingsScreen';
+import { getSettings } from './settings';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
@@ -48,7 +51,7 @@ type Tab = 'home' | 'analyse' | 'history' | 'bills' | 'more';
 
 export default function App() {
   const [db, setDb] = useState<DB>(() => postDueRecurring(loadDB()));
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>(getSettings().startTab as Tab);
   const [ptr, setPtr] = useState<{ pull: number; busy: boolean }>({ pull: 0, busy: false });
   const [ptrMsg, setPtrMsg] = useState('');
   const [cur, setCurKey] = useState(getCurrency());
@@ -151,6 +154,8 @@ export default function App() {
   }, []);
 
   // Gmail API sync (all signed-in accounts) every minute while open
+  const [mailEvery, setMailEvery] = useState(getSettings().mailEvery);
+  useEffect(() => { const f = () => { setMailEvery(getSettings().mailEvery); pushBackgroundConfig(dbRef.current); }; window.addEventListener('et-settings', f); return () => window.removeEventListener('et-settings', f); }, []);
   useEffect(() => {
     let busy = false, busyAt = 0;
     const run = async () => {
@@ -172,15 +177,17 @@ export default function App() {
       busy = false;
     };
     const first = setTimeout(run, 1500);
-    const t = setInterval(run, 60000);
-    const vis = () => { if (document.visibilityState === 'visible') run(); };
+    const every = mailEvery;
+    const t = every > 0 ? setInterval(run, every * 60000) : undefined;
+    let lastRun = Date.now();
+    const vis = () => { if (document.visibilityState === 'visible' && every > 0 && Date.now() - lastRun > every * 60000) { lastRun = Date.now(); run(); } };
     document.addEventListener('visibilitychange', vis);
     const now = () => { setTimeout(run, 4000); setTimeout(run, 30000); };
     window.addEventListener('et-gmail-now', now);
     const manual = (e: any) => { e.detail?.jobs?.push(run()); };
     window.addEventListener('et-sync-now', manual);
-    return () => { window.removeEventListener('et-sync-now', manual); clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
-  }, []);
+    return () => { window.removeEventListener('et-sync-now', manual); clearTimeout(first); if (t) clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
+  }, [mailEvery]);
 
   // bills found in SMS / email ("Rs X due on date") go to Bills & dues; a matching payment marks them paid
   useEffect(() => {
@@ -306,9 +313,11 @@ export default function App() {
       {screen === 'sms' && <SmsScreen ctx={moreCtx} />}
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
-      {screen === 'accounts' && <AutoAccountsScreen db={db} back={() => setScreen(null)} />}
+      {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
       {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}
+      {screen === 'export' && <ExportScreen db={db} back={() => setScreen(null)} />}
+      {screen === 'settings' && <SettingsScreen back={() => setScreen(null)} go={(k) => setScreen(k)} />}
       {screen === 'backup' && <BackupScreen ctx={moreCtx} />}
       {screen === 'rules' && <RulesScreen ctx={moreCtx} />}
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}

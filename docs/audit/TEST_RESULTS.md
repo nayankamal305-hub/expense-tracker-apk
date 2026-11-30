@@ -56,3 +56,9 @@ A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebas
 - npm test: 43 checks pass, including paise storage round trip, migration from the old rupee copy (old copy kept unchanged), and fallback when the new copy is unreadable.
 - Browser tests 16, 17, 20, 23, 24, 25, 26, 27 pass with no failures. New test for app lock and migration: 10 checks pass (lock shows after reopen, wrong PIN stays locked, correct PIN unlocks, forgot PIN with the account email removes the lock, data count unchanged throughout).
 - Not tested: fingerprint (needs a real phone with a fingerprint set up), the release build on a device.
+
+## v1.9.29 additions
+- npm test: 66 checks pass (account rename, merge, hide, merge loop, export filters by type, category, date and account, exact totals in paise, CSV formula quoting, JSON, PDF and Excel file output, paise display).
+- Generated PDF checked with pdfinfo and pdftotext (3 pages for 120 rows) and rendered to an image. Excel file opened with a spreadsheet library: two sheets, numeric amounts.
+- Browser test for settings, export in all four formats, and account edit and hide: 32 checks pass. Older tests 16, 17, 20, 23 to 28 pass with no failures.
+- Not tested: sharing a file through the Android share sheet, the 15 to 180 minute background Gmail interval on a real phone (the phone decides the exact run time).

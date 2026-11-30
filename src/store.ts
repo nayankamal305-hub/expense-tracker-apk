@@ -66,16 +66,17 @@ import { reparseSaved } from './parse';
 import { acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
 import { setCurrency, getCurrency } from './currency';
 import { setTheme, getTheme } from './theme';
+import { getSettings, setSettings } from './settings';
 
 const MIGRATIONS = ['fix_kind_v19b', 'fix_clean_v191', 'dedupe_v191', 'fix_names_v197', 'fix_names_v198', 'review_auto_v1915', 'ignore_v1911', 'acceptall_v1919', 'seen_v195', 'rescan_v1919'];
 /** Data from a backup is already in the current format: none of the one-time upgrades may run on it (they would re-guess categories). */
 export function markMigrated() { try { for (const k of MIGRATIONS) localStorage.setItem(k, '1'); } catch { /* ignore */ } }
 /** Settings that live outside the ledger, saved inside every backup. */
-export function withPrefs<T extends DB>(db: T): T { return { ...db, prefs: { currency: getCurrency(), theme: getTheme() } }; }
+export function withPrefs<T extends DB>(db: T): T { return { ...db, prefs: { currency: getCurrency(), theme: getTheme(), settings: getSettings() } }; }
 export function restoreMerge(cur: DB, back: any): DB {
   const m = mergeBackup(cur as any, { ...back, groups: back.groups || [] }) as DB;
   markMigrated();
-  try { if (back.prefs?.currency) setCurrency(back.prefs.currency); if (back.prefs?.theme) setTheme(back.prefs.theme); } catch { /* ignore */ }
+  try { if (back.prefs?.currency) setCurrency(back.prefs.currency); if (back.prefs?.theme) setTheme(back.prefs.theme); if (back.prefs?.settings) setSettings(back.prefs.settings); } catch { /* ignore */ }
   return { ...m, googleClientId: cur.googleClientId };
 }
 import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';

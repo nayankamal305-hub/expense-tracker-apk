@@ -53,18 +53,35 @@ export interface AcctSummary extends AcctInfo {
   recent: Txn[];
 }
 
-export function summarize(txns: Txn[]): AcctSummary[] {
-  const map = new Map<string, { info: AcctInfo; list: Txn[] }>();
+export type AcctPrefs = Record<string, { name?: string; hidden?: boolean; mergeInto?: string }>;
+/** Which account / card each transaction belongs to, after the user's rename / merge / hide choices. */
+export function assignAccounts(txns: Txn[], prefs: AcctPrefs = {}): Map<string, { key: string; label: string; info: AcctInfo }> {
+  const out = new Map<string, { key: string; label: string; info: AcctInfo }>();
   const infos = txns.map((t) => ({ t, a: acctOf(t as any) })).filter((x) => x.a) as { t: Txn; a: AcctInfo }[];
-  // digits that belong to a known bank: a message without a bank name but with the same digits goes to that bank
   const digitBank = new Map<string, AcctInfo>();
   for (const { a } of infos) if (a.bank !== 'Bank') { if (!digitBank.has(a.kind + a.last4)) digitBank.set(a.kind + a.last4, a); }
+  const labels = new Map<string, string>();
+  for (const { a } of infos) if (!labels.has(a.key)) labels.set(a.key, a.label);
   for (const { t, a: a0 } of infos) {
     let a = a0;
     if (a.bank === 'Bank' && digitBank.has(a.kind + a.last4)) { const k = digitBank.get(a.kind + a.last4)!; a = { ...a, bank: k.bank, key: k.key, label: k.label }; }
+    let key = a.key; let hops = 0;
+    while (prefs[key]?.mergeInto && prefs[key].mergeInto !== key && hops++ < 5) key = prefs[key].mergeInto!;
+    const base = key === a.key ? a.label : (labels.get(key) || a.label);
+    out.set(t.id, { key, label: prefs[key]?.name || base, info: { ...a, key, label: prefs[key]?.name || base } });
+  }
+  return out;
+}
+
+export function summarize(txns: Txn[], prefs: AcctPrefs = {}): AcctSummary[] {
+  const map = new Map<string, { info: AcctInfo; list: Txn[] }>();
+  const asg = assignAccounts(txns, prefs);
+  for (const t of txns) {
+    const x = asg.get(t.id); if (!x) continue;
+    const a = x.info;
     const e = map.get(a.key) || { info: { ...a, digits: [] as string[] }, list: [] };
     e.list.push(t);
-    if (!e.info.digits!.includes(a.last4)) e.info.digits!.push(a.last4);
+    for (const d of a.digits || [a.last4]) if (d && !e.info.digits!.includes(d)) e.info.digits!.push(d);
     map.set(a.key, e);
   }
   const mk = monthKey(todayStr());
@@ -72,6 +89,7 @@ export function summarize(txns: Txn[]): AcctSummary[] {
   { const d = new Date(); for (let i = 5; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); months.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`); } }
   const out: AcctSummary[] = [];
   for (const { info, list } of map.values()) {
+    if (prefs[info.key]?.hidden) continue;
     info.last4 = info.digits!.join(', ');
     const ex = list.filter((t) => t.kind === 'expense'), inc = list.filter((t) => t.kind === 'income');
     const sum = (l: Txn[]) => l.reduce((a, t) => a + t.amount, 0);

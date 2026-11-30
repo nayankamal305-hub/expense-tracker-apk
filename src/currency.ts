@@ -1,3 +1,4 @@
+import { getSettings } from './settings';
 /* Currency: display currency for the whole app + live rates (free, no key). Rates are cached; a built-in snapshot is the last-resort fallback. */
 export interface Cur { code: string; sym: string; name: string; locale: string }
 export const CURRENCIES: Cur[] = [
@@ -52,12 +53,14 @@ export function setCurrency(code: string) {
 export function formatMoney(n: number, code = current): string {
   const neg = n < 0;
   if (code === 'INR') {
-    const abs = Math.abs(Math.round(n));
+    const dec = getSettings().decimals;
+    const paise = Math.round(Math.abs(n) * 100);
+    const abs = dec ? Math.floor(paise / 100) : Math.round(Math.abs(n));
     const s = String(abs);
     const last3 = s.slice(-3);
     const rest = s.slice(0, -3);
     const grouped = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
-    return (neg ? '-₹' : '₹') + (rest ? grouped + ',' + last3 : last3);
+    return (neg ? '-₹' : '₹') + (rest ? grouped + ',' + last3 : last3) + (dec ? '.' + String(paise % 100).padStart(2, '0') : '');
   }
   const c = curInfo(code);
   const abs = Math.abs(n);

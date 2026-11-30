@@ -263,6 +263,7 @@ export function mergeBackup<D extends Record<string, any>>(cur: D, back: D): D {
     emailSenders: [...new Set([...(cur.emailSenders || []), ...(back.emailSenders || [])])],
     allowedSenders: [...new Set([...(cur.allowedSenders || []), ...(back.allowedSenders || [])])],
     gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])],
+    acctPrefs: { ...(cur.acctPrefs || {}), ...(back.acctPrefs || {}) },
     prefs: { ...(cur.prefs || {}), ...(back.prefs || {}) },
   } as D;
 }

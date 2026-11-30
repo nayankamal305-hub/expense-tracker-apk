@@ -139,7 +139,8 @@ export interface DB {
   seen?: string[]; // fingerprints of every SMS / email payment ever read: nothing is added twice, even after confirm, delete, edit or restore
   ignored?: { id: string; from: 'txns' | 'review'; why: string; item: any }[]; // email items that were not real transactions: kept here, restorable
   allowedSenders?: string[]; // email senders the user restored from Ignored: always allowed
-  prefs?: { currency?: string; theme?: string }; // app settings kept in the backup
+  acctPrefs?: Record<string, { name?: string; hidden?: boolean; mergeInto?: string }>; // edits to the accounts found automatically: rename, hide, merge
+  prefs?: { currency?: string; theme?: string; settings?: any }; // app settings kept in the backup
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
   trackers: Tracker[];

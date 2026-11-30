@@ -141,11 +141,12 @@ public class SmsInboxPlugin extends Plugin {
             PeriodicWorkRequest backup = new PeriodicWorkRequest.Builder(BgWorker.class, 24, TimeUnit.HOURS)
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS).setConstraints(net)
                 .setInputData(new Data.Builder().putString("mode", "backup").build()).build();
-            PeriodicWorkRequest mail = new PeriodicWorkRequest.Builder(BgWorker.class, 60, TimeUnit.MINUTES)
+            int every = call.getInt("mailEvery", 30);
+            PeriodicWorkRequest mail = every <= 0 ? null : new PeriodicWorkRequest.Builder(BgWorker.class, Math.max(15, every), TimeUnit.MINUTES)
                 .setConstraints(net).setInputData(new Data.Builder().putString("mode", "mail").build()).build();
             WorkManager wm = WorkManager.getInstance(getContext());
             wm.enqueueUniquePeriodicWork("et_backup", ExistingPeriodicWorkPolicy.UPDATE, backup);
-            wm.enqueueUniquePeriodicWork("et_mail", ExistingPeriodicWorkPolicy.UPDATE, mail);
+            if (mail != null) wm.enqueueUniquePeriodicWork("et_mail", ExistingPeriodicWorkPolicy.UPDATE, mail); else wm.cancelUniqueWork("et_mail");
             call.resolve();
         } catch (Exception e) { call.reject("CONFIG_FAILED: " + e.getMessage()); }
     }

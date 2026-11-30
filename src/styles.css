@@ -286,3 +286,8 @@ button { -webkit-user-select: none; user-select: none; touch-action: manipulatio
 [data-theme="light"] .lock-pad button { background: #fff; color: #111; border-color: #ddd; }
 .lock-link { background: none; border: none; color: #c8f542; font-size: 14px; margin-top: 14px; padding: 8px; }
 .lock-forgot { width: 100%; max-width: 320px; margin-top: 10px; }
+
+/* v1.9.29 settings */
+[data-compact="1"] .card { padding: 9px 12px; margin: 8px 0; }
+[data-compact="1"] .txn-row { padding-top: 6px; padding-bottom: 6px; }
+.chip.on { background: var(--accent); color: var(--onaccent); }
