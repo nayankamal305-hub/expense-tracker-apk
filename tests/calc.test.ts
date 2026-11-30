@@ -1,5 +1,5 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
-import { parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
+import { senderName, parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
 import { balances, GroupData, enc, dec } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
@@ -9,7 +9,7 @@ import { filterTxns, toRows, totals, buildCSV, buildPDF, buildXLSX, buildJSON } 
 import { setSettings } from '../src/settings';
 import { computeLoan, addMonths, buildLoanMessage, loansWithDue, upcomingDue, splitPayment, addPayment, settleLoan, summarizeLoans, postInterest, unpostInterest } from '../src/ledger';
 import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe';
-import { findIncomeFixes, applyIncomeFixes } from '../src/repairLogic';
+import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
 import * as fs from 'fs';
@@ -389,4 +389,30 @@ process.exit(fail ? 1 : 0);
 {
   const split = { total: 30000, mine: 10000, shares: [{ name: 'Asha', share: 10000, settled: false }, { name: 'Ravi', share: 10000, settled: true }] };
   console.log((JSON.stringify(dec(enc({ split })).split) === JSON.stringify(split) ? 'PASS' : 'FAIL') + ' family split details survive cloud encoding');
+}
+
+{
+  const H = 'Received \u20b950 in your slice account. Hi Kamal, You have received \u20b950 via UPI in your slice bank account xx9457. Avl Bal \u20b97,346.83';
+  const cases: [string, string, string][] = [
+    ['rrn line layout', H + '\nTransaction date\n29-Nov-26\nFrom\nAsha Rao\nRRN\n633370725113\nFrom Bhim', 'Asha Rao'],
+    ['flattened with rrn', (H + ' Transaction date 29-Nov-26 From Asha Rao RRN 633370725113 From Bhim'), 'Asha Rao'],
+    ['no rrn in the copy', H + '\nTransaction date\n29-Nov-26\nFrom\nAsha Rao\nFrom Bhim', 'Asha Rao'],
+    ['received from', 'Rs 50.00 received from Asha Rao on 29-11-26 in A/c xx1234', 'Asha Rao'],
+    ['UPI/CR info', 'Your a/c credited Rs 50. Info: UPI/CR/123456789012/ASHA RAO/HDFC', 'Asha Rao'],
+    ['from VPA (name)', 'Credited Rs 50 from VPA asha@okaxis (Asha Rao) on 29-11-26', 'Asha Rao'],
+    ['sender label', 'Credit alert. Sender: Asha Rao. Amount Rs 50', 'Asha Rao'],
+    ['only the app word', H + '\nTransaction date\n29-Nov-26\nFrom Bhim', ''],
+  ];
+  for (const [nme, txt, want] of cases) { const got = senderName(txt, true); console.log((got === want ? 'PASS' : 'FAIL') + ' senderName ' + nme + (got === want ? '' : ' :: got "' + got + '"')); }
+  const mk = (id: string, merchant: string, orig: string | undefined, extra: any = {}) => ({ id, kind: 'income', amount: 50, merchant, category: 'Cashback', date: '2026-11-29', source: 'email', createdAt: 1, orig, ...extra });
+  const db2: any = { ...emptyDB(), txns: [
+    mk('a', 'Bhim', cases[0][1], { renamed: true }), mk('b', 'Bhim', cases[2][1]), mk('c', 'Bhim', cases[3][1]), mk('d', 'Bhim', cases[4][1]),
+    mk('e', 'Bhim', undefined, { note: cases[5][1] }), mk('f', 'Bhim', undefined), mk('g', 'Bhim', cases[7][1]), mk('h', 'Bhim', cases[0][1].replace('Asha Rao', 'Ravi K'), { renamed: true }),
+    mk('i', 'My Landlord', cases[0][1], { renamed: true }),
+  ] };
+  const r1 = rederiveNames(db2); const d3 = applyRederived(db2, r1.changes); const r2 = rederiveNames(d3);
+  const nm = (id: string) => d3.txns.find((x: any) => x.id === id).merchant;
+  console.log((['a', 'b', 'c', 'd', 'e'].every((i) => nm(i) === 'Asha Rao') && nm('h') === 'Ravi K' ? 'PASS' : 'FAIL') + ' bulk: layouts a-e and h named from their text');
+  console.log((nm('f') === 'Bhim' && nm('g') === 'Bhim' && nm('i') === 'My Landlord' ? 'PASS' : 'FAIL') + ' bulk: no message / no name stays Bhim, hand-typed name stays');
+  console.log((r1.changes.length === 6 && r2.changes.length === 0 && r2.unreadable.noMessage === 1 && r2.unreadable.noName === 1 ? 'PASS' : 'FAIL') + ' counts: pass1 changed ' + r1.changes.length + ', pass2 changed ' + r2.changes.length + ', no message ' + r2.unreadable.noMessage + ', no name ' + r2.unreadable.noName);
 }

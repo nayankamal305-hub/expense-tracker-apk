@@ -1,5 +1,5 @@
 import { DB } from './types';
-import { parseBankSMS, nameBeforeRrn, isOwnLoose } from './parse';
+import { parseBankSMS, nameBeforeRrn, isOwnLoose, senderName } from './parse';
 import { WEAK_NAME, nameKey } from './dedupe';
 
 export interface Fix { toKind?: 'transfer' | 'income' | 'expense'; id: string; from: string; fromCat: string; to: string; toCat: string; why: string; amount: number; date: string }
@@ -55,18 +55,20 @@ export function applyIncomeFixes(db: DB, fixes: Fix[]): DB {
 
 /** Every saved SMS / email row (expense and income) gets the name between "From"/"To" and RRN, unless the user typed that name himself. Cheap: one small match per row. */
 export interface Rederived { id: string; prev: string; to: string; prevKind: string; prevCat: string; toTransfer: boolean }
-const srcText = (t: { orig?: string; raw?: string }) => t.orig || t.raw || ''; // older rows may have only the flattened copy of the message
+const srcText = (t: { orig?: string; raw?: string }) => t.orig || (t as any).raw || ''; // older rows may have only the flattened copy of the message
 export interface Unreadable { noMessage: number; noName: number; sample: string[] }
 /** Every saved row that has its alert text gets the name before RRN / Ref / UTR, unless he typed that name himself. Rows it cannot read are counted by reason. */
 export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unreadable } {
   const changes: Rederived[] = []; const un: Unreadable = { noMessage: 0, noName: 0, sample: [] };
-  const generic = /^(n?p?c?i?\s?bhim|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash)$/i;
+  const generic = /^(?:(?:npci\s+)?bhim(?:\s+upi)?|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash|upi|slice)$/i;
   for (const t of db.txns) {
     if (t.source === 'manual' || (t.kind as string) === 'transfer') continue;
-    const text = srcText(t);
+    const isGen = generic.test(t.merchant.trim());
+    const text = [t.orig, (t as any).raw, (t as any).note].filter(Boolean).join('\n');
     if (!text) { if (generic.test(t.merchant.trim())) un.noMessage++; continue; }
-    if (t.renamed && !nameKey(text).includes(nameKey(t.merchant))) continue; // typed by hand (not a piece of the alert): stays
-    const n = nameBeforeRrn(text);
+    if (t.renamed && !isGen && !nameKey(text).includes(nameKey(t.merchant))) continue; // typed by hand (not a piece of the alert): stays
+    let n = ''; for (const part of [t.orig, (t as any).raw, (t as any).note]) { if (!part) continue; n = nameBeforeRrn(part); if (n) break; }
+    if (!n && isGen) { for (const part of [t.orig, (t as any).raw, (t as any).note]) { if (!part) continue; n = senderName(part, t.kind !== 'expense'); if (n) break; } }
     if (!n) { if (generic.test(t.merchant.trim())) { un.noName++; if (un.sample.length < 3) un.sample.push(t.merchant + ' ' + t.date); } continue; }
     const toTransfer = isOwnLoose(n) && t.kind !== 'transfer';
     if (nameKey(n) === nameKey(t.merchant) && !toTransfer) continue;

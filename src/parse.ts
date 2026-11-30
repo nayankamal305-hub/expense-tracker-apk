@@ -88,6 +88,25 @@ export function nameBeforeRrn(raw: string): string {
   return flat ? name.toLowerCase().replace(/(^|[\s(.&'-])([a-z])/g, (_, a2, c) => a2 + c.toUpperCase()) : name;
 }
 
+/** Channel / app words and generic labels that are never a person's name. */
+const CHANNEL = /^(?:(?:npci\s+)?bhim(?:\s+upi)?|upi|slice(?:\s+(?:bank|account|upi))?|help|helpline|bank(?:\s+credit)?|unknown|cash|imps|neft|rtgs|vpa|paytm|phonepe|gpay|google\s*pay)$/i;
+/** Whole-text scan for who sent the money: the name before RRN/Ref/UTR first, then every other sender layout (Received from, Sender:, From VPA, UPI/CR/ref/NAME, From NAME after the date, name alone on a line). App and channel words never count. */
+export function senderName(raw: string, credit = true): string {
+  const text = String(raw || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+  if (!text.trim()) return '';
+  const a = nameBeforeRrn(text);
+  if (a && !CHANNEL.test(a) || /^npci bhim$/i.test(a)) return a;
+  // "From NAME" written after the date, then a trailing "From Bhim" (no RRN in the copy)
+  const body = text.replace(/\s+/g, ' ');
+  const re = /\bFrom\b\s*:?\s*([A-Za-z][A-Za-z .&'-]{1,60}?)(?=\s+(?:RRN|UTR|Ref|UPI|Txn|Transaction|Avl|Bal|Best|Regards|From)\b|\s*[(,;]|\s*$)/g;
+  let m: RegExpExecArray | null; const cands: string[] = [];
+  while ((m = re.exec(body))) { re.lastIndex = m.index + 4; const n = trimTail(m[1].trim()); if (n.length >= 2 && !CHANNEL.test(n) && !NOISE.test(n.split(' ')[0]) && !/\b(?:account|credited|debited|received|bank)\b/i.test(n)) cands.push(n); }
+  if (cands.length) { const n = cands[0]; return n === n.toUpperCase() || n === n.toLowerCase() ? n.toLowerCase().replace(/(^|[\s(.&'-])([a-z])/g, (_, a2, c) => a2 + c.toUpperCase()) : n; }
+  const b = extractMerchant(text, credit);
+  if (b && !CHANNEL.test(b) && !/^(?:bank|upi)\s/i.test(b) && b.length <= 60) return b;
+  return '';
+}
+
 let EXTRA_OWN: string[] = [];
 export function setOwnNames(n: string[]) { EXTRA_OWN = n; }
 function ownNames(): string[] {

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { rederiveNames } from './repairLogic';
+import { rederiveNames, applyRederived } from './repairLogic';
 // rarely used screens load only when opened: smaller start-up work and less memory
 const CurrencyScreen = lazy(() => import('./currencyScreen').then((m) => ({ default: m.CurrencyScreen })));
 const AutoAccountsScreen = lazy(() => import('./accountsScreen').then((m) => ({ default: m.AutoAccountsScreen })));
@@ -107,17 +107,23 @@ export default function App() {
   dbRef.current = db;
   // one-time, after the first screen is drawn: names of saved SMS / emails are re-read with the "text before RRN" rule (hand-edited names stay). Undo is offered.
   useEffect(() => {
-    if (localStorage.getItem('names_rederive_v1951')) return;
+    if (localStorage.getItem('names_rederive_v1952') || !db.txns.length) return;
     const id = setTimeout(() => {
-      const { changes } = rederiveNames(dbRef.current);
-      try { localStorage.setItem('names_rederive_v1951', '1'); } catch { /* ignore */ }
-      if (!changes.length) return;
-      const to = new Map(changes.map((c) => [c.id, c])); const prev = new Map(changes.map((c) => [c.id, c]));
-      update((d) => ({ ...d, txns: d.txns.map((t) => (to.has(t.id) ? (to.get(t.id)!.toTransfer ? { ...t, merchant: to.get(t.id)!.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: to.get(t.id)!.to }) : t)) }));
-      showToast({ text: `Re-read ${changes.length} names from your alerts (text before RRN)${changes.some((c) => c.toTransfer) ? `, ${changes.filter((c) => c.toTransfer).length} own-account moves set to Transfer` : ''}.`, revert: () => { update((d) => ({ ...d, txns: d.txns.map((t) => (prev.has(t.id) ? { ...t, merchant: prev.get(t.id)!.prev, kind: prev.get(t.id)!.prevKind as any, category: prev.get(t.id)!.prevCat, renamed: true } : t)) })); setCatToast(null); } }, 15000);
+      // repeat until a pass changes nothing (max 4), once per build
+      const before = new Map(dbRef.current.txns.map((t) => [t.id, t]));
+      let cur = dbRef.current; let last = rederiveNames(cur); let n = 0;
+      while (last.changes.length && n < 4) { cur = applyRederived(cur, last.changes); last = rederiveNames(cur); n++; }
+      try { localStorage.setItem('names_rederive_v1952', '1'); localStorage.setItem('names_check_v1952', JSON.stringify({ passes: n + 1, ...last.unreadable, at: Date.now() })); } catch { /* ignore */ }
+      const changed = cur.txns.filter((t) => before.get(t.id) !== t);
+      const curMap = new Map(changed.map((t) => [t.id, t]));
+      const prev = new Map(changed.map((t) => [t.id, before.get(t.id)!]));
+      if (!changed.length) return;
+      update((d) => ({ ...d, txns: d.txns.map((t) => curMap.get(t.id) || t) }));
+      const left = last.unreadable.noMessage + last.unreadable.noName;
+      showToast({ text: `Re-read ${changed.length} names from your alerts.${left ? ` ${left} still have no readable sender (see More, Repair).` : ' All names read.'}`, revert: () => { update((d) => ({ ...d, txns: d.txns.map((t) => (prev.has(t.id) ? { ...prev.get(t.id)!, renamed: true } : t)) })); setCatToast(null); } }, 15000);
     }, 1500);
     return () => clearTimeout(id);
-  }, []);
+  }, [db.txns.length > 0]);
 
   // Daily auto-backup trigger: when the app opens and a day has passed since the last backup,
   // remind on the Backup screen (true background sync comes in the final build).
