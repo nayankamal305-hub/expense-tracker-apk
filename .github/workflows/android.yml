@@ -80,7 +80,9 @@ jobs:
       - name: Alternate downloads (named APK, zipped APK, checksum)
         run: |
           cd android/app/build/outputs/apk/debug
+          VN=$(grep -m1 versionName $GITHUB_WORKSPACE/android/app/build.gradle | sed 's/[^0-9.]//g')
           cp app-debug.apk ExpenseTracker.apk
+          cp app-debug.apk "ExpenseTracker-v$VN.apk"
           zip -q ExpenseTracker-apk.zip ExpenseTracker.apk
           sha256sum app-debug.apk | cut -d' ' -f1 > sha256.txt
           ls -l
@@ -94,6 +96,6 @@ jobs:
       - name: Publish test release with APK
         run: |
           TAG="test-build-${{ github.run_number }}"
-          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/ExpenseTracker.apk android/app/build/outputs/apk/debug/ExpenseTracker-apk.zip android/app/build/outputs/apk/debug/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
+          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/ExpenseTracker.apk android/app/build/outputs/apk/debug/ExpenseTracker-apk.zip android/app/build/outputs/apk/debug/ExpenseTracker-v*.apk android/app/build/outputs/apk/debug/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
