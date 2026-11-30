@@ -62,6 +62,7 @@ export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unrea
   const changes: Rederived[] = []; const un: Unreadable = { noMessage: 0, noName: 0, sample: [] };
   const generic = /^(?:(?:npci\s+)?bhim(?:\s+upi)?|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash|upi|slice)$/i;
   for (const t of db.txns) {
+    if (t.source === 'import') continue; // typed in another app: name and category stay exactly as imported
     if ((t.kind as string) === 'transfer' && (t.source === 'sms' || t.source === 'email') && t.orig && isLoneOwnWord(t.merchant) && !isOwnTransfer(t.merchant, t.orig)) {
       // moved to Transfer by an earlier build because the name was only "Kamal" / "Nayan": restore the real type from the message
       const p = parseBankSMS(t.orig);

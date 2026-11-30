@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "esbuild tests/calc.test.ts --bundle --platform=node --format=cjs --outfile=/tmp/calc.test.cjs --log-level=error --banner:js=\"globalThis.document={documentElement:{setAttribute(){}},querySelector(){return null}};globalThis.localStorage={getItem(){return null},setItem(){}};globalThis.window={dispatchEvent(){},addEventListener(){}};globalThis.Event=class{};\" && node /tmp/calc.test.cjs"
+    "test": "esbuild tests/calc.test.ts --bundle --platform=node --format=cjs --outfile=/tmp/calc.test.cjs --log-level=error --banner:js=\"globalThis.document={documentElement:{setAttribute(){}},querySelector(){return null}};globalThis.localStorage={getItem(){return null},setItem(){}};globalThis.window={dispatchEvent(){},addEventListener(){}};globalThis.Event=class{};\" && node /tmp/calc.test.cjs && esbuild tests/import.test.ts --bundle --platform=node --format=cjs --outfile=/tmp/import.test.cjs --log-level=error --banner:js=\"globalThis.document={documentElement:{setAttribute(){}},querySelector(){return null}};globalThis.localStorage={getItem(){return null},setItem(){}};globalThis.window={dispatchEvent(){},addEventListener(){}};globalThis.Event=class{};\" && node /tmp/import.test.cjs"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^10.0.0",

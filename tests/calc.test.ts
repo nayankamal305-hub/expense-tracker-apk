@@ -443,3 +443,4 @@ process.exit(fail ? 1 : 0);
   console.log((g('d').kind === 'transfer' ? 'PASS' : 'FAIL') + ' revert: alert that says own account stays Transfer');
   setOwnNames([]);
 }
+

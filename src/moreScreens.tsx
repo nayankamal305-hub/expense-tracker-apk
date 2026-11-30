@@ -9,6 +9,7 @@ import { applyUpgrades } from './google';
 import { MailStatusCard } from './extra';
 import { isDup, acceptAllDetected, restoreIgnoredSender, senderAllowed } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
+import { readTableFile, isTableLayout, planTable, applyTablePlan, undoTablePlan, TablePlan } from './tableImport';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
@@ -159,14 +160,24 @@ export function ImportScreen({ ctx }: { ctx: MoreCtx }) {
   const { db } = ctx;
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<TablePlan | null>(null);
+  const [added, setAdded] = useState<TablePlan | null>(null);
 
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (!f) return;
     setBusy(true);
-    setMsg('');
+    setMsg(''); setPlan(null); setAdded(null);
     try {
       let parsed: ReturnType<typeof parseCSVFile> = [];
+      if (/\.(csv|xls|xlsx)$/i.test(f.name)) {
+        const rows = await readTableFile(f);
+        if (isTableLayout(rows)) { // Date / Purpose / Income / Expense / Category layout: preview first, then add everything
+          const pl = planTable(rows, db); setPlan(pl);
+          setMsg(`${pl.found} found, ${pl.add.length} will be added.`);
+          setBusy(false); e.target.value = ''; return;
+        }
+      }
       if (/\.csv$/i.test(f.name) || f.type.includes('csv')) {
         parsed = parseCSVFile(await f.text());
       } else if (/\.xlsx?$/i.test(f.name)) {
@@ -204,12 +215,23 @@ export function ImportScreen({ ctx }: { ctx: MoreCtx }) {
     <ScreenShell title="Import statement" back={ctx.back}>
       <div className="card">
         <div className="card-title">Import a bank / app statement</div>
-        <div className="sub">PDF, CSV or Excel. Password-protected PDFs are not supported — export an unprotected copy or a CSV from your bank app. Parsed rows go to Review first; duplicates (same date + amount + shop) are flagged.</div>
+        <div className="sub">PDF, CSV or Excel (xls, xlsx). A sheet with Date, Purpose, Income, Expense, Category columns is added in full after a preview, with names exactly as in the file. Password-protected PDFs are not supported — export an unprotected copy or a CSV from your bank app. Parsed rows go to Review first; duplicates (same date + amount + shop) are flagged.</div>
         <label className="btn-primary" style={{ display: 'block', textAlign: 'center', marginTop: 10, cursor: 'pointer' }}>
           {busy ? 'Parsing…' : 'Choose statement file'}
           <input type="file" accept=".pdf,.csv,.xls,.xlsx" style={{ display: 'none' }} onChange={onFile} disabled={busy} />
         </label>
       </div>
+      {plan && (
+        <div className="card">
+          <div className="card-title">{plan.found} found, {plan.add.length} will be added</div>
+          <div className="sub">{plan.dupes ? `${plan.dupes} already in the app (same date, name and amount), skipped. ` : ''}{plan.skipped.noDate + plan.skipped.noAmount ? `${plan.skipped.noDate} without a readable date and ${plan.skipped.noAmount} without an amount, skipped. ` : ''}{plan.newCats.length ? `${plan.newCats.length} new categor${plan.newCats.length === 1 ? 'y' : 'ies'} will be created (${plan.newCats.slice(0, 6).map((c) => c.name).join(', ')}${plan.newCats.length > 6 ? ', …' : ''}). ` : ''}Names stay exactly as in the file. Nothing is changed until you tap Add.</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button className="btn-primary" disabled={!plan.add.length} onClick={() => { ctx.update((d) => applyTablePlan(d, plan)); setAdded(plan); setPlan(null); setMsg(`Added ${plan.add.length} transactions.`); }}>Add {plan.add.length}</button>
+            <button className="btn-small" onClick={() => { setPlan(null); setMsg(''); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {added && <div className="card"><button className="btn-small" onClick={() => { ctx.update((d) => undoTablePlan(d, added)); setMsg(`Undone: ${added.add.length} imported transactions removed.`); setAdded(null); }}>Undo this import ({added.add.length})</button></div>}
       {msg && <div className="notice">{msg}</div>}
     </ScreenShell>
   );
