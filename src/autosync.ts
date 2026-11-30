@@ -78,8 +78,10 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (!isEmail) { diag.bankLike++; if (notTxnReason(m.body)) continue; }
     if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
-    if (isEmail && !isShare && !looksLikeAlert(text)) continue;
-    if (isEmail && !isShare) {
+    const ttl = (m.title || '').toLowerCase().replace(/<.*$/, '').trim();
+    const allowedFrom = isEmail && !isShare && ttl.length >= 3 && (db.allowedSenders || []).some((a) => a && (ttl.includes(a) || a.includes(ttl)));
+    if (isEmail && !isShare && !allowedFrom && !looksLikeAlert(text)) continue;
+    if (isEmail && !isShare && !allowedFrom) {
       if (m.source.startsWith('gmailapi:')) { const fr = m.source.slice(m.source.indexOf('|') + 1); if (m.source.includes('|') && !trustedMailSender(fr, db.emailSenders)) continue; }
       else if (!trustedNotif(m.source, m.title || '', m.body, db.emailSenders)) continue;
       if (notTxnReason(text)) continue;
@@ -94,6 +96,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     }
     const it0 = toReviewItem(p, isEmail ? 'email' : 'sms', db.txns, { time: m.ts ? timeOf(m.ts) : undefined, orig: isEmail ? text : m.body, origFrom: isEmail ? (isShare ? 'Email (selected in Gmail)' : m.source.startsWith('gmailapi:') ? `Email · ${m.sender || 'Gmail'}` : `Gmail notification (${m.sender || 'Gmail'})`) : `SMS from ${m.sender || 'unknown'}` });
     const it = it0;
+    if (isEmail && ttl) (it as any).fromKey = ttl;
     if (isShare) {
       // text the user selected in the email: complete the matching notification-only item (same amount, same or previous day) instead of adding a copy
       const halves: any[] = (known as any[]).filter((k) => (k.origFrom || '').startsWith('Gmail notification') && k.kind === it.kind && Math.abs(k.amount - it.amount) < 0.01 && Math.abs(Date.parse(k.date) - Date.parse(it.date)) <= 86400000 * 1.5);

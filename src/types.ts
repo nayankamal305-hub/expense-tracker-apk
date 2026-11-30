@@ -28,6 +28,8 @@ export interface SplitGroup {
 export interface Txn {
   id: string;
   renamed?: boolean; // the user chose this name: auto-naming never overwrites it
+  userCat?: boolean; // the user chose this category: auto-categorising never overwrites it
+  fromKey?: string; // email sender (domain or name), used for allow / ignore by sender
   kind: TxnKind;
   amount: number;
   merchant: string;
@@ -102,6 +104,8 @@ export interface ReviewItem {
   time?: string;
   orig?: string;
   origFrom?: string;
+  fromKey?: string;
+  userCat?: boolean;
   duplicate?: boolean;
 }
 
@@ -134,6 +138,8 @@ export interface DB {
   nameRules?: Record<string, string>; // receiver (normalised) -> the name the user chose: applies to all past and future items of that receiver
   seen?: string[]; // fingerprints of every SMS / email payment ever read: nothing is added twice, even after confirm, delete, edit or restore
   ignored?: { id: string; from: 'txns' | 'review'; why: string; item: any }[]; // email items that were not real transactions: kept here, restorable
+  allowedSenders?: string[]; // email senders the user restored from Ignored: always allowed
+  prefs?: { currency?: string; theme?: string }; // app settings kept in the backup
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
   trackers: Tracker[];

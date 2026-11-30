@@ -157,7 +157,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
   const unpaid = db.bills.filter((b) => !b.paid).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
   const recent = [...db.txns]
     .sort(cmpNewest)
-    .filter((t) => !query || t.merchant.toLowerCase().includes(query.toLowerCase()) || t.category.toLowerCase().includes(query.toLowerCase()) || (t.location || '').toLowerCase().includes(query.toLowerCase()))
+    .filter((t) => !query || matchesQuery(t, query.toLowerCase()))
     .slice(0, 25);
 
   return (
@@ -505,6 +505,12 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** Search by name, category, place, note, amount (300 or 300.00), source or the kind of payment. */
+function matchesQuery(t: { merchant: string; category: string; location?: string; note?: string; amount: number; source?: string; kind?: string }, q: string): boolean {
+  const n = q.replace(/[₹,\s]/g, '');
+  return t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.location || '').toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q) || (!!n && /^[\d.]+$/.test(n) && String(t.amount).startsWith(n)) || (t.source || '') === q || (t.kind || '') === q;
+}
+
 /* ---------- History ---------- */
 
 export function HistoryScreen({ ctx }: { ctx: Ctx }) {
@@ -514,15 +520,16 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
   const [query, setQuery] = useState('');
   const [day, setDay] = useState<string | null>(null);
   const [limit, setLimit] = useState(60);
+  const [sort, setSort] = useState<'new' | 'old' | 'high' | 'low'>('new');
 
   const [s, e] = periodRange(period, anchor, db);
   let tx = txnsInRange(db, s, e);
   if (day) tx = tx.filter((t) => t.date === day);
   if (query) {
     const q = query.toLowerCase();
-    tx = tx.filter((t) => t.merchant.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.location || '').toLowerCase().includes(q));
+    tx = tx.filter((t) => matchesQuery(t, q));
   }
-  tx = [...tx].sort(cmpNewest);
+  tx = [...tx].sort(sort === 'old' ? (a, b) => -cmpNewest(a, b) : sort === 'high' ? (a, b) => b.amount - a.amount : sort === 'low' ? (a, b) => a.amount - b.amount : cmpNewest);
   const spent = tx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
   const income = tx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
 
@@ -603,7 +610,10 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
         </div>
       )}
 
-      <input className="input" placeholder="🔍 Search…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input className="input" placeholder="🔍 Search name, category, amount, note…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="seg" style={{ marginTop: 6 }}>
+        {([['new', 'Newest'], ['old', 'Oldest'], ['high', 'Highest'], ['low', 'Lowest']] as const).map(([k, l]) => <button key={k} className={sort === k ? 'seg-on' : ''} onClick={() => setSort(k)}>{l}</button>)}
+      </div>
       {tx.length === 0 ? (
         <div className="empty">No transactions in this range.</div>
       ) : (
@@ -718,7 +728,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.23 (build 36). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.24 (build 37). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

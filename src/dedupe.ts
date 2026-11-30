@@ -114,7 +114,7 @@ function keysMatch(a: string[], b: string[]): boolean {
 export function payeeKey(m: string): string {
   if (!m || GENERIC.test(m.trim())) return '';
   const k = normPayee(m);
-  return k.length >= 3 ? k : '';
+  return k.length >= 2 ? k : '';
 }
 function samePayee(a: string, b: string): boolean {
   const x = payeeKey(a), y = payeeKey(b);
@@ -136,9 +136,10 @@ export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules
     // items titled differently ("Bank debit", email vs SMS): the saved original text still names the payee
     (t.kind === kind && pk.length >= 5 && flat(t.orig || t.note || '').includes(flat(pk)));
   const mapList = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
-    if (!hit(t) || t.category === category) return t;
+    if (!hit(t)) return t;
+    if (t.category === category) return t.userCat ? t : { ...t, userCat: true };
     changes.push({ list, id: t.id, prev: t.category });
-    return { ...t, category };
+    return { ...t, category, userCat: true };
   });
   let out: D = { ...db, txns: mapList('txns'), review: mapList('review') };
   if (kind === 'expense') out = learn(out, merchant, category); // future items of this receiver
@@ -222,16 +223,48 @@ export function ingestFields<D extends { txns: any[]; review: any[]; seen?: stri
   const f = freshItems(d, items).map((i) => { const n = nameForItem(d.nameRules, i); const { duplicate, ...rest } = i; return { ...rest, createdAt: Date.now(), ...(n ? { merchant: n, renamed: true } : {}) }; });
   return { txns: [...f, ...d.txns], seen: markSeen(d.seen, f) };
 }
-/** Restore = merge: by transaction id, then by payment identity. Never appends the same payment again. */
-export function mergeBackup<D extends { txns: any[]; review: any[]; seen?: string[]; gmailAccounts?: string[] }>(cur: D, back: D): D {
+/** Restore = merge, nothing is lost: transactions by id then by payment identity, categories the user chose win, every list is united. */
+export function mergeBackup<D extends Record<string, any>>(cur: D, back: D): D {
+  const guessy = (t: any) => !t.userCat && (t.category === 'Other' || t.category === 'Other Income');
   const byId = new Map<string, any>();
-  for (const t of [...(back.txns || []), ...(cur.txns || [])]) byId.set(t.id, t);
-  const txns = dedupeList([...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))).items;
+  for (const t of back.txns || []) byId.set(t.id, t);
+  for (const t of cur.txns || []) {
+    const b = byId.get(t.id);
+    // same transaction on both sides: keep the one the user shaped (category, name, note); backup wins a tie on category
+    byId.set(t.id, b ? { ...t, category: t.userCat ? t.category : (b.userCat || !guessy(b) ? b.category : t.category), userCat: t.userCat || b.userCat, merchant: b.renamed && !t.renamed ? b.merchant : t.merchant, renamed: t.renamed || b.renamed, note: t.note || b.note, splits: t.splits?.length ? t.splits : b.splits, grp: t.grp || b.grp } : t);
+  }
+  const merged = [...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  // a re-read copy (new id, guessed category) of a payment that the backup already has: the backup's category and name win
+  const bk = back.txns || [];
+  const fixDup = (t: any) => {
+    if (t.userCat || t.renamed) return t;
+    const b = bk.find((x: any) => x.id !== t.id && x.source !== 'manual' && isDup(x, t));
+    return b && (b.userCat || b.renamed || b.category !== t.category) ? { ...t, category: b.category, userCat: b.userCat, merchant: b.renamed ? b.merchant : t.merchant, renamed: b.renamed || t.renamed } : t;
+  };
+  const txns = dedupeList(merged.map(fixDup)).items;
   const seen = markSeen([...(cur.seen || []), ...(back.seen || [])], txns);
   const rv = new Map<string, any>();
   for (const t of [...(back.review || []), ...(cur.review || [])]) rv.set(t.id, t);
   const review = dedupeList([...rv.values()]).items.filter((x) => !txns.some((t) => isDup(t, x)));
-  return { ...back, txns, review, seen: markSeen(seen, review), gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])] };
+  const bothOrBack = (k: string, key: (x: any) => string) => { const m = new Map<string, any>(); for (const x of [...(cur[k] || []), ...(back[k] || [])]) m.set(key(x), x); return [...m.values()]; };
+  const ignored = (() => { const m = new Map<string, any>(); for (const x of [...(back.ignored || []), ...(cur.ignored || [])]) if (!txns.some((t) => t.id === x.id)) m.set(x.id, x); return [...m.values()]; })();
+  return {
+    ...cur, ...back, googleEmail: cur.googleEmail || back.googleEmail || null,
+    txns, review, ignored, seen: markSeen(seen, review),
+    customCategories: bothOrBack('customCategories', (c) => c.name),
+    rules: bothOrBack('rules', (r) => String(r.merchant || '').toLowerCase()),
+    nameRules: { ...(cur.nameRules || {}), ...(back.nameRules || {}) },
+    budgets: bothOrBack('budgets', (b) => b.category),
+    bills: bothOrBack('bills', (b) => b.id),
+    accounts: bothOrBack('accounts', (a) => a.id),
+    recurring: bothOrBack('recurring', (r) => r.id),
+    trackers: bothOrBack('trackers', (r) => r.id),
+    groups: bothOrBack('groups', (r) => r.id),
+    emailSenders: [...new Set([...(cur.emailSenders || []), ...(back.emailSenders || [])])],
+    allowedSenders: [...new Set([...(cur.allowedSenders || []), ...(back.allowedSenders || [])])],
+    gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])],
+    prefs: { ...(cur.prefs || {}), ...(back.prefs || {}) },
+  } as D;
 }
 
 /** One-time accept: every pending (review) and every ignored item that passes the current filter goes into the transaction list; `everything` also takes the ones the filter still rejects. Duplicates are never added. */
@@ -245,4 +278,38 @@ export function acceptAllDetected<D extends { txns: any[]; review: any[]; ignore
   const merged = dedupeList([...fresh, ...d.txns]).items;
   const added = merged.length - d.txns.length;
   return { next: { ...d, txns: merged, review: [], ignored: keep, seen: markSeen(d.seen, merged) }, added: Math.max(0, added), left: keep.length };
+}
+
+/** Who sent this email item: the stored sender key, the Gmail-notification sender name, or the brand word at the start of the text. */
+export function senderKeyOf(t: { fromKey?: string; origFrom?: string; orig?: string; merchant?: string }): string {
+  if (t.fromKey) return t.fromKey.toLowerCase();
+  const n = (t.origFrom || '').match(/^Gmail notification \((.+)\)$/);
+  if (n && n[1] && n[1] !== 'Gmail') return n[1].toLowerCase().trim();
+  const first = (t.orig || '').split(/\n|\. /)[0].toLowerCase();
+  const m = first.match(/^([a-z][a-z0-9]{2,})/);
+  const mk = payeeKey(t.merchant || '');
+  if (mk && mk.length >= 3 && (t.orig || '').toLowerCase().slice(0, 200).includes(mk)) return mk;
+  return m ? m[1] : '';
+}
+export function sameSender(a: { fromKey?: string; origFrom?: string; orig?: string; merchant?: string }, b: { fromKey?: string; origFrom?: string; orig?: string; merchant?: string }): boolean {
+  const x = senderKeyOf(a), y = senderKeyOf(b);
+  return !!x && !!y && (x === y || (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x))));
+}
+export function senderAllowed(allowed: string[] | undefined, t: { fromKey?: string; origFrom?: string; orig?: string; merchant?: string }): boolean {
+  if (!allowed || !allowed.length) return false;
+  const k = senderKeyOf(t);
+  return !!k && allowed.some((a) => a === k || (a.length >= 4 && k.length >= 4 && (a.includes(k) || k.includes(a))));
+}
+/** Restore one ignored item: every ignored item from the same sender comes back too, and that sender is allowed from now on. */
+export function restoreIgnoredSender<D extends { txns: any[]; review: any[]; ignored?: any[]; allowedSenders?: string[]; seen?: string[] }>(d: D, id: string): { db: D; count: number } {
+  const x = (d.ignored || []).find((i) => i.id === id);
+  if (!x) return { db: d, count: 0 };
+  const key = senderKeyOf(x.item);
+  const take = (d.ignored || []).filter((i) => i.id === id || (key && sameSender(i.item, x.item)));
+  const ids = new Set(take.map((i) => i.id));
+  const have = new Set([...d.txns, ...d.review].map((t) => t.id));
+  const toTxns = take.filter((i) => i.from === 'txns' && !have.has(i.id)).map((i) => i.item);
+  const toReview = take.filter((i) => i.from !== 'txns' && !have.has(i.id)).map((i) => i.item);
+  const allowed = key ? [...new Set([...(d.allowedSenders || []), key])] : d.allowedSenders;
+  return { db: { ...d, txns: [...toTxns, ...d.txns], review: [...toReview, ...d.review], ignored: (d.ignored || []).filter((i) => !ids.has(i.id)), allowedSenders: allowed }, count: take.length };
 }

@@ -63,12 +63,26 @@ export function emptyDB(): DB {
 
 import { formatMoney } from './currency';
 import { reparseSaved } from './parse';
-import { acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
+import { acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
+import { setCurrency, getCurrency } from './currency';
+import { setTheme, getTheme } from './theme';
+
+const MIGRATIONS = ['fix_kind_v19b', 'fix_clean_v191', 'dedupe_v191', 'fix_names_v197', 'fix_names_v198', 'review_auto_v1915', 'ignore_v1911', 'acceptall_v1919', 'seen_v195', 'rescan_v1919'];
+/** Data from a backup is already in the current format: none of the one-time upgrades may run on it (they would re-guess categories). */
+export function markMigrated() { try { for (const k of MIGRATIONS) localStorage.setItem(k, '1'); } catch { /* ignore */ } }
+/** Settings that live outside the ledger, saved inside every backup. */
+export function withPrefs<T extends DB>(db: T): T { return { ...db, prefs: { currency: getCurrency(), theme: getTheme() } }; }
+export function restoreMerge(cur: DB, back: any): DB {
+  const m = mergeBackup(cur as any, { ...back, groups: back.groups || [] }) as DB;
+  markMigrated();
+  try { if (back.prefs?.currency) setCurrency(back.prefs.currency); if (back.prefs?.theme) setTheme(back.prefs.theme); } catch { /* ignore */ }
+  return { ...m, googleClientId: cur.googleClientId };
+}
 import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return emptyDB();
+    if (!raw) { markMigrated(); return emptyDB(); }
     const db = JSON.parse(raw) as DB;
     if (!db || db.v !== 1) return emptyDB();
     const out = { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
@@ -103,7 +117,7 @@ export function loadDB(): DB {
       // whole history: re-read the receiver from every saved SMS / email text with the current parser; keep names the user typed
       const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const fixOne = <T extends { kind: any; merchant: string; category: string; orig?: string; source?: string; renamed?: boolean }>(t: T): T => {
-        if (t.source === 'manual' || t.renamed || !t.orig || (t.source !== 'sms' && t.source !== 'email')) return t;
+        if (t.source === 'manual' || t.renamed || (t as any).userCat || !t.orig || (t.source !== 'sms' && t.source !== 'email')) return t;
         const p = parseBankSMS(t.orig);
         if (!p || !p.merchant || /^bank (debit|credit)$/i.test(p.merchant) || p.merchant === t.merchant) return t;
         const fromText = flat(t.orig).includes(flat(t.merchant)) || /^bank (debit|credit)$/i.test(t.merchant);
@@ -133,7 +147,7 @@ export function loadDB(): DB {
     if (!localStorage.getItem('ignore_v1911')) {
       // email imports that are not completed debits/credits (promos, OTPs, statements, reminders, failed/pending) move to "Ignored": restorable, never deleted
       const ign: NonNullable<DB['ignored']> = [...(out.ignored || [])];
-      const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
+      const bad = (t: any) => t.source === 'email' && !t.renamed && !senderAllowed(out.allowedSenders, t) && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
       for (const t of out.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
       for (const t of out.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
       const ids = new Set(ign.map((x) => x.id));
@@ -190,7 +204,7 @@ export function isIncomeCategory(name: string): boolean {
 export function ruleCategory(db: DB, merchant: string): string | null {
   const m = merchant.toLowerCase();
   for (const r of db.rules) {
-    if (r.merchant && (m.includes(r.merchant.toLowerCase()) || (payeeKey(r.merchant) && payeeKey(r.merchant) === payeeKey(merchant)))) return r.category;
+    if (r.merchant && ((r.merchant.length >= 4 && m.includes(r.merchant.toLowerCase())) || m === r.merchant.toLowerCase() || (payeeKey(r.merchant) && payeeKey(r.merchant) === payeeKey(merchant)))) return r.category;
   }
   return null;
 }

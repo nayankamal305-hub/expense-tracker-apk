@@ -198,7 +198,7 @@ function genDesc(t: { kind: string; amount: number; merchant: string; date: stri
 
 /** Fix kind/merchant of items saved by older versions by re-reading their saved original text. */
 export function reparseSaved<T extends { kind: any; merchant: string; category: string; orig?: string; source?: string }>(t: T): { item: T; changed: boolean } {
-  if (t.source === 'manual' || (t as any).renamed) return { item: t, changed: false };
+  if (t.source === 'manual' || (t as any).renamed || (t as any).userCat) return { item: t, changed: false };
   if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) {
     return (t.category === 'Other' || t.category === 'Transport') && t.kind === 'expense' && guessCategory(t.merchant, 'expense') === 'Fuel' ? { item: { ...t, category: 'Fuel' }, changed: true } : { item: t, changed: false };
   }

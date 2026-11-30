@@ -1,9 +1,9 @@
 import { Preferences } from '@capacitor/preferences';
 import { noteBillText, trustedBillSender } from './bills';
-import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender, BANK_DOMAINS } from './parse';
+import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender, BANK_DOMAINS, senderDomain } from './parse';
 import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
-import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
+import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText, withPrefs } from './store';
 import { sameTxn } from './autosync';
 import { nameFor } from './dedupe';
 
@@ -265,15 +265,18 @@ async function syncGmailOnce(db: DB, email: string, days?: number): Promise<Gmai
         const frm = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '').slice(0, 40);
         const note = (v: string) => { if (log.length < 15) log.push({ s: subj.slice(0, 50), f: frm, v }); };
         noteBillText(`${subj}. ${text}`, rawFrom, Number(msg.internalDate) || Date.now(), trustedBillSender(rawFrom, db.emailSenders));
-        if (!trustedMailSender(rawFrom, db.emailSenders)) { note('skipped: not a bank/UPI sender'); continue; }
-        if (!looksLikeAlert(`${subj}. ${text}`)) { note('skipped: no money-movement words'); continue; }
-        const why = notTxnReason(`${subj}. ${text}`);
+        const fromKey = (senderDomain(rawFrom) || cleanText(rawFrom).replace(/<.*$/, '').trim()).toLowerCase();
+        const allowedFrom = (db.allowedSenders || []).some((a) => a && (fromKey.includes(a) || a.includes(fromKey)) && fromKey.length >= 3);
+        if (!allowedFrom && !trustedMailSender(rawFrom, db.emailSenders)) { note('skipped: not a bank/UPI sender'); continue; }
+        if (!allowedFrom && !looksLikeAlert(`${subj}. ${text}`)) { note('skipped: no money-movement words'); continue; }
+        const why = allowedFrom ? null : notTxnReason(`${subj}. ${text}`);
         if (why) { note('skipped: ' + why); continue; }
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) { note('skipped: could not read an amount'); continue; }
         const ts = Number(msg.internalDate) || Date.now();
         p.date = receivedDate(p.date, ts, `${subj}. ${text}`);
         const cand = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
+        (cand as any).fromKey = fromKey;
         let dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
         // older items saved without their email text (or from a cut-off notification): match by amount + day and complete them
         if (!dupOf) dupOf = ([...db.txns, ...db.review] as any[]).find((k) => k.id && k.source !== 'manual' && (!k.orig || (k.origFrom || '').startsWith('Gmail notification')) && k.kind === cand.kind && Math.abs(k.amount - cand.amount) < 0.01 && Math.abs(Date.parse(k.date) - Date.parse(cand.date)) <= 86400000);
@@ -316,7 +319,7 @@ export async function backupToDrive(db: DB): Promise<string> {
   const token = await loginToken();
   const boundary = 'expense_tracker_backup_boundary';
   const metadata = { name: BACKUP_NAME, parents: ['appDataFolder'] };
-  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(db)}\r\n--${boundary}--`;
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(withPrefs(db))}\r\n--${boundary}--`;
   const ex = await api(token, `https://www.googleapis.com/drive/v3/files?q=${Q}&spaces=appDataFolder&fields=files(id)`);
   const up = await api(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
     method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body,
@@ -353,7 +356,7 @@ export async function pushBackgroundConfig(db: DB): Promise<void> {
     const login = (await getLoginEmail()) || '';
     const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
     const accounts = Object.keys(a);
-    if (login && db.txns.length > 0) await SmsInbox.writeSnapshot({ json: JSON.stringify(db) });
+    if (login && db.txns.length > 0) await SmsInbox.writeSnapshot({ json: JSON.stringify(withPrefs(db)) });
     await SmsInbox.configureBackground({ login, enabled: db.autoBackup, backupTime: db.backupTime || '02:00', accounts, senders: db.emailSenders });
   } catch { /* native only */ }
 }

@@ -7,7 +7,8 @@ import { shortDesc } from './parse';
 import { CatIcon, NewCategorySheet } from './cat';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
-import { isDup, ingestFields, mergeBackup } from './dedupe';
+import { isDup, ingestFields } from './dedupe';
+import { restoreMerge } from './store';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
@@ -388,7 +389,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
               <button className="btn-small" disabled={busy} onClick={() => run(async () => {
                 const r = await restoreFromDrive();
                 if (!r) { setMsg('No backup found yet.'); return; }
-                ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); setMsg(`Restored: ${r.txns.length} transactions merged, no duplicates.`);
+                ctx.update((d) => restoreMerge(d, r)); setMsg(`Restored: ${r.txns.length} transactions merged, no duplicates.`);
               })}>Restore</button>
             </div>
           </>
@@ -396,7 +397,7 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
           <button className="btn-primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const e = await loginWithGoogle();
             let note = '';
             if (db.txns.length === 0) {
-              try { const r = await restoreFromDrive(); if (r) { ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); note = ` Restored ${r.txns.length} transactions.`; } } catch { /* no backup yet */ }
+              try { const r = await restoreFromDrive(); if (r) { ctx.update((d) => restoreMerge(d, r)); note = ` Restored ${r.txns.length} transactions.`; } } catch { /* no backup yet */ }
             }
             setMsg(`Signed in as ${e}.${note}`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
         )}

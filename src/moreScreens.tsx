@@ -4,10 +4,10 @@ import { catIcon } from './cat';
 import { badEmailReason } from './parse';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
-import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
+import { fmtINR, saveDB, todayStr, uid, timeOf, restoreMerge, withPrefs } from './store';
 import { applyUpgrades } from './google';
 import { MailStatusCard } from './extra';
-import { isDup, mergeBackup, acceptAllDetected } from './dedupe';
+import { isDup, acceptAllDetected, restoreIgnoredSender, senderAllowed } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -226,7 +226,7 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
     setBusy(true); setMsg('');
     try {
       const name = `expense-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      const data = JSON.stringify(db);
+      const data = JSON.stringify(withPrefs(db));
       try {
         const r = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, encoding: 'utf8' as any });
         await Share.share({ title: 'Expense Tracker backup', url: r.uri, dialogTitle: 'Save backup file' });
@@ -247,7 +247,7 @@ export function BackupScreen({ ctx }: { ctx: MoreCtx }) {
       const json = JSON.parse(await f.text());
       if (!json || json.v !== 1 || !Array.isArray(json.txns)) { setMsg('That file is not an Expense Tracker backup.'); return; }
       if (!confirm(`Merge the backup file (${json.txns.length} transactions) into the app? Transactions already here are not added again.`)) return;
-      const merged = { ...mergeBackup(db, { ...json, groups: json.groups || [] }), googleClientId: db.googleClientId } as any;
+      const merged = restoreMerge(db, json) as any;
       saveDB(merged);
       ctx.update(() => merged);
       setMsg(`Merged the backup file. Nothing was added twice.`);
@@ -489,18 +489,14 @@ function IgnoredCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
   const list = db.ignored || [];
   const scan = () => update((d) => {
     const ign = [...(d.ignored || [])];
-    const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
+    const bad = (t: any) => t.source === 'email' && !t.renamed && !senderAllowed(d.allowedSenders, t) && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
     for (const t of d.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
     for (const t of d.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
     const ids = new Set(ign.map((x) => x.id));
     return { ...d, txns: d.txns.filter((t) => !ids.has(t.id)), review: d.review.filter((t) => !ids.has(t.id)), ignored: ign };
   });
-  const restore = (id: string) => update((d) => {
-    const x = (d.ignored || []).find((i) => i.id === id);
-    if (!x) return d;
-    const rest = (d.ignored || []).filter((i) => i.id !== id);
-    return x.from === 'txns' ? { ...d, txns: [x.item, ...d.txns], ignored: rest } : { ...d, review: [x.item, ...d.review], ignored: rest };
-  });
+  const [note, setNote] = useState('');
+  const restore = (id: string) => { const n = restoreIgnoredSender(db, id).count; setNote(n > 1 ? `Restored ${n} emails from the same sender. This sender is allowed from now on.` : 'Restored. This sender is allowed from now on.'); update((d) => restoreIgnoredSender(d, id).db); };
   return (
     <div className="card">
       <div className="card-title">Ignored emails ({list.length})</div>
@@ -510,6 +506,7 @@ function IgnoredCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
         {list.length > 0 && <button className="btn-small" onClick={() => { if (confirm(`Add all ${list.length} ignored items to your transactions? This includes offers and reminders the filter rejected.`)) update((d) => acceptAllDetected(d as any, () => false, true).next as any); }}>Add all to transactions</button>}
         {list.length > 0 && <button className="btn-small" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} list</button>}
       </div>
+      {note && <div className="sub" style={{ marginTop: 6 }}>{note}</div>}
       {open && list.map((x) => (
         <div key={x.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line)' }}>
           <div style={{ minWidth: 0 }}>
