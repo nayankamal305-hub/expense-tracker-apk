@@ -37,7 +37,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
   const kind = detectKind(text);
   const isCredit = kind === 'income';
-  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text) : 'Bank debit');
+  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text, body) : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
   let date = todayStr();
@@ -81,13 +81,16 @@ export function isOwnTransfer(merchant: string, text: string): boolean {
 
 
 /** Name for a credit that names nobody: say what the message says (salary, refund, interest), else "Bank credit". */
-export function creditLabel(text: string): string {
+const BANKS: [RegExp, string][] = [[/\bslice\b/i, 'Slice'], [/\bsbi\b|state bank of india/i, 'SBI'], [/\bhdfc\b/i, 'HDFC'], [/\bicici\b/i, 'ICICI'], [/\baxis\b/i, 'Axis'], [/\bkotak\b/i, 'Kotak'], [/\bpnb\b|punjab national/i, 'PNB'], [/\bbank of baroda\b|\bbob\b/i, 'BoB'], [/\bcanara\b/i, 'Canara'], [/\bunion bank\b/i, 'Union Bank'], [/\byes bank\b/i, 'Yes Bank'], [/\bidfc\b/i, 'IDFC'], [/\bindusind\b/i, 'IndusInd'], [/\brbl\b/i, 'RBL'], [/\bfederal\b/i, 'Federal'], [/\bbandhan\b/i, 'Bandhan'], [/\bidbi\b/i, 'IDBI'], [/\bhsbc\b/i, 'HSBC'], [/\bjupiter\b/i, 'Jupiter'], [/\bonecard\b/i, 'OneCard'], [/\bpaytm\b/i, 'Paytm'], [/\bsbm\b/i, 'SBM']];
+/** The bank that received the money, from the alert itself (sender signature or text). */
+export function bankOf(...texts: string[]): string { const t = texts.join(' '); for (const [re, n] of BANKS) if (re.test(t)) return n; return ''; }
+export function creditLabel(text: string, full = ''): string {
   if (/\b(?:salary|payroll)\b/i.test(text)) return 'Salary';
   if (/\b(?:refund(?:ed)?|reversal|reversed)\b/i.test(text)) { const b = text.match(/\b(?:for|of)\s+(?:your\s+)?([A-Za-z][A-Za-z0-9&' ]{1,24}?)\s+(?:order|purchase|transaction|booking)\b/i); const n = b ? cleanName(b[1]) : ''; return n && !NOISE.test(n.split(' ')[0]) ? titleCase(n) + ' refund' : 'Refund'; }
   if (/\bcashback\b/i.test(text)) return 'Cashback';
   if (/\bcash\s+deposit/i.test(text)) return 'Cash deposit';
   if (/\b(?:interest|int\.?\s*(?:pd|cr|credit))\b/i.test(text) && !/\bupi\b/i.test(text)) return 'Bank interest';
-  return 'Bank credit';
+  const b = bankOf(full, text); return b ? `${b} bank credit` : 'Bank credit';
 }
 /** Income category from what the message says. "Refund" only when the text says refund / reversal / cashback; never from a person's name. */
 export function incomeCategory(text: string, merchant: string): string {

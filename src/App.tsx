@@ -78,19 +78,12 @@ export default function App() {
     catTimer.current = setTimeout(() => setCatToast(null), ms);
   }
   function changePayeeCat(srcId: string, merchant: string, kind: string, cat: string) {
-    const before = dbRef.current;
-    const r = applyPayeeCategory(before, srcId, merchant, kind, cat, learnRule, false);
-    update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule, false).db);
-    if (r.matches === 0) { showToast({ text: 'Category set for this transaction.', revert: () => setCatToast(null) }, 3500); return; }
-    showToast({
-      text: `Category set for this transaction only. ${r.matches} other "${merchant}" transaction${r.matches === 1 ? '' : 's'} not changed.`,
-      revert: () => setCatToast(null),
-      action: { label: `Apply to all ${r.matches}`, run: () => {
-        const b2 = dbRef.current; const all = applyPayeeCategory(b2, srcId, merchant, kind, cat, learnRule, true); const prevRules = b2.rules;
-        update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule, true).db);
-        showToast({ text: `Updated ${all.others} other transaction${all.others === 1 ? '' : 's'} named ${merchant}.`, revert: () => { update((d) => undoCategoryChange(d, all.changes, prevRules)); setCatToast(null); } });
-      } },
-    });
+    // a named payer / sender: the category applies to every transaction with that exact name. A generic bank name (e.g. "Slice bank credit") changes only this one.
+    const before = dbRef.current; const prevRules = before.rules;
+    const r = applyPayeeCategory(before, srcId, merchant, kind, cat, learnRule, true);
+    update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule, true).db);
+    if (r.others === 0) { showToast({ text: 'Category set for this transaction.', revert: () => setCatToast(null) }, 3500); return; }
+    showToast({ text: `Category set for ${r.others + 1} transactions named ${merchant}.`, revert: () => { update((d) => undoCategoryChange(d, r.changes, prevRules)); setCatToast(null); } });
   }
   function renamePayee(srcId: string, oldName: string, newName: string) {
     const before = dbRef.current;

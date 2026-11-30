@@ -296,7 +296,9 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('slice sms: card spend at', g('Rs. 514 spent on your credit card xx0001 at Sample ekveera pharmacy on 30-Nov-26 (UPI Ref: 100000000006). Not you? Call 080-0000-0000 - slice'), ['expense', 514, 'Sample ekveera pharmacy', 'Health']);
   eq('slice sms: put on hold is not a transaction', g('Rs. 1,120.44 in your slice account xx0000 have been put on hold following a cybercrime complaint linked to your account. For complaint status, call 1930. -slice'), null);
   eq('slice sms: received from person', g('Rs. 500 received in slice A/c xx0000 on 13-Nov-26 from SAMPLE BHUSHAN via UPI (Ref ID: 100000000008). Avl. Bal. Rs. 2,585.43 - slice')?.slice(0, 3), ['income', 500, 'Sample Bhushan']);
-  eq('slice sms: received, no sender', g('Received Rs. 39 on 30-Nov-26 in your A/c xx0000 via UPI (Ref ID. 100000000010). Avl. Bal. Rs. 7,486.11 - slice')?.slice(0, 3), ['income', 39, 'Bank credit']);
+  eq('slice sms: received, no sender', g('Received Rs. 39 on 30-Nov-26 in your A/c xx0000 via UPI (Ref ID. 100000000010). Avl. Bal. Rs. 7,486.11 - slice')?.slice(0, 3), ['income', 39, 'Slice bank credit']);
+  eq('slice email: credit with no sender', g('Rs 52 credited to your slice account xx0000 via UPI. Best, Team slice. To talk to us, drop an email to help@slice.bank.in')?.slice(0, 3), ['income', 52, 'Slice bank credit']);
+  eq('slice email: credit from a business keeps its name', g('Rs 52 credited to your slice account xx0000 via UPI. From Acme Traders RRN 100000000011 Best, Team slice help@slice.bank.in')?.slice(0, 3), ['income', 52, 'Acme Traders']);
 }
 
 {

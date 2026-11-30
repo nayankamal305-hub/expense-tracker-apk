@@ -15,7 +15,7 @@ export interface DupItem {
   grp?: string;
 }
 
-const GENERIC = /^(bank (debit|credit)|upi \d*|upi|statement entry|unknown)$/i;
+const GENERIC = /^(([a-z0-9]+ ){0,2}bank (debit|credit)|upi \d*|upi|statement entry|unknown)$/i;
 
 /** Reference numbers (RRN / UTR / UPI ref / txn id): 9 to 14 digit numbers in the message text. */
 export function refsOf(t: DupItem): Set<string> {
@@ -117,7 +117,7 @@ export function payeeKey(m: string): string {
   return k.length >= 2 ? k : '';
 }
 /** Names that many different people / messages share: never a reason to treat two items as "the same payer". */
-export const WEAK_NAME = /^(bank (debit|credit)|upi\b.*|cash( deposit| withdrawal)?|refund|[a-z ]* refund|salary|cashback|bank interest|credit card payment|statement entry|unknown|other|income|transfer|payment|neft|imps|rtgs|atm|cheque.*|self)$/i;
+export const WEAK_NAME = /^(([a-z0-9]+ ){0,2}bank (debit|credit)|help|e\.?bank|support|customer care|upi\b.*|cash( deposit| withdrawal)?|refund|[a-z ]* refund|salary|cashback|bank interest|credit card payment|statement entry|unknown|other|income|transfer|payment|neft|imps|rtgs|atm|cheque.*|self)$/i;
 /** Exact name key: the name as shown, lower-case letters and digits only. "BHIM" and "NPCI BHIM" are different names. */
 export const nameKey = (x: string) => (x || '').replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const usable = (name: string) => { const k = nameKey(name); return k.length >= 2 && !WEAK_NAME.test(name.trim()) && !GENERIC.test(name.trim()); };
