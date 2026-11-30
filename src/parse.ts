@@ -105,7 +105,7 @@ function vpaName(vpa: string): string {
 }
 /** Who the money went to / came from, from real Indian bank alert formats. */
 export function extractMerchant(text: string, credit: boolean): string {
-  const n = extractMerchantRaw(text, credit);
+  const n = extractMerchantRaw(text, credit).replace(/\b(bhim|npci)\b/gi, (w) => w.toUpperCase()); // exactly as the alert writes it
   return n;
 }
 function extractMerchantRaw(text: string, credit: boolean): string {

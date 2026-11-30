@@ -283,8 +283,8 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
 // --- Slice / SBI formats (anonymized samples)
 {
   const g = (x: string) => { const r = parseBankSMS(x); return r ? [r.kind, r.amount, r.merchant, r.category] : null; };
-  eq('slice email: debit to BHIM', g('₹196 debited from your slice account xx0000 via UPI. Transaction date 30-Nov-26 To BHIM RRN 100000000001'), ['expense', 196, 'Bhim', 'Other']);
-  eq('slice email: received from NPCI BHIM', g('You have received ₹50 via UPI in your slice bank account xx0000. Avl. Bal. ₹3,880.11 Transaction date 30-Nov-26 From NPCI BHIM RRN 100000000003'), ['income', 50, 'Npci Bhim', 'Other Income']);
+  eq('slice email: debit to BHIM', g('₹196 debited from your slice account xx0000 via UPI. Transaction date 30-Nov-26 To BHIM RRN 100000000001'), ['expense', 196, 'BHIM', 'Other']);
+  eq('slice email: received from NPCI BHIM', g('You have received ₹50 via UPI in your slice bank account xx0000. Avl. Bal. ₹3,880.11 Transaction date 30-Nov-26 From NPCI BHIM RRN 100000000003'), ['income', 50, 'NPCI BHIM', 'Other Income']);
   eq('slice email: card spend To', g('₹200 spent on your slice credit card xx0001 via UPI. Transaction date 30-Nov-26 To Sample tadka hotel RRN 100000000004'), ['expense', 200, 'Sample tadka hotel', 'Food & Dining']);
   eq('sbi interest credit', g('Your A/C XXXXX000000 has credit for MML INTEREST of Rs 39.00 on 30/11/26. Avl Bal Rs 39.56.-SBI'), ['income', 39, 'MML INTEREST', 'Interest']);
   eq('slice sms: sent to person', g('Rs. 3,400 sent from a/c xx0000 on 30-Nov-26 to Sample Person (UPI Ref: 100000000005). Not you? Call 08000000000 - slice')?.slice(0, 3), ['expense', 3400, 'Sample Person']);
