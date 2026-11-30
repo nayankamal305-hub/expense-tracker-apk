@@ -69,34 +69,42 @@ export default function App() {
   const [editing, setEditing] = useState<Txn | null>(null);
   const [showReview, setShowReview] = useState(false);
   const [undo, setUndo] = useState<Txn | null>(null);
-  const [catToast, setCatToast] = useState<{ text: string; revert: () => void } | null>(null);
+  const [catToast, setCatToast] = useState<{ text: string; revert: () => void; action?: { label: string; run: () => void } } | null>(null);
   const catTimer = useRef<any>(null);
-  /** One category change applies to every item of the same receiver (saved + Review) and is remembered for future ones. */
+  /** A category change applies to THIS transaction only. If other items carry the very same name, the toast offers "apply to all"; nothing else changes unless that is tapped. */
+  function showToast(t: { text: string; revert: () => void; action?: { label: string; run: () => void } }, ms = 8000) {
+    if (catTimer.current) clearTimeout(catTimer.current);
+    setCatToast(t);
+    catTimer.current = setTimeout(() => setCatToast(null), ms);
+  }
   function changePayeeCat(srcId: string, merchant: string, kind: string, cat: string) {
     const before = dbRef.current;
-    const r = applyPayeeCategory(before, srcId, merchant, kind, cat, learnRule);
-    const prevRules = before.rules;
-    update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule).db);
-    if (catTimer.current) clearTimeout(catTimer.current);
-    if (r.others > 0) {
-      const changes: CatChange[] = r.changes;
-      setCatToast({ text: `Updated ${r.others} other transaction${r.others === 1 ? '' : 's'} for ${merchant}`, revert: () => { update((d) => undoCategoryChange(d, changes, prevRules)); setCatToast(null); } });
-      catTimer.current = setTimeout(() => setCatToast(null), 7000);
-    } else {
-      setCatToast({ text: r.changes.length ? `Category set. No other items matched "${merchant}".` : `Category already "${cat}". No other items matched "${merchant}".`, revert: () => setCatToast(null) });
-      catTimer.current = setTimeout(() => setCatToast(null), 5000);
-    }
+    const r = applyPayeeCategory(before, srcId, merchant, kind, cat, learnRule, false);
+    update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule, false).db);
+    if (r.matches === 0) { showToast({ text: 'Category set for this transaction.', revert: () => setCatToast(null) }, 3500); return; }
+    showToast({
+      text: `Category set for this transaction only. ${r.matches} other "${merchant}" transaction${r.matches === 1 ? '' : 's'} not changed.`,
+      revert: () => setCatToast(null),
+      action: { label: `Apply to all ${r.matches}`, run: () => {
+        const b2 = dbRef.current; const all = applyPayeeCategory(b2, srcId, merchant, kind, cat, learnRule, true); const prevRules = b2.rules;
+        update((d) => applyPayeeCategory(d, srcId, merchant, kind, cat, learnRule, true).db);
+        showToast({ text: `Updated ${all.others} other transaction${all.others === 1 ? '' : 's'} named ${merchant}.`, revert: () => { update((d) => undoCategoryChange(d, all.changes, prevRules)); setCatToast(null); } });
+      } },
+    });
   }
   function renamePayee(srcId: string, oldName: string, newName: string) {
     const before = dbRef.current;
-    const r = applyPayeeRename(before, srcId, oldName, newName);
-    if (!r.db.nameRules || r.db === before) return;
-    const prevRules = before.nameRules;
-    update((d) => applyPayeeRename(d, srcId, oldName, newName).db);
-    if (catTimer.current) clearTimeout(catTimer.current);
-    const changes: NameChange[] = r.changes;
-    setCatToast({ text: r.others > 0 ? `Renamed ${r.others} other transaction${r.others === 1 ? '' : 's'} to ${newName}. New ones too.` : `Saved. Future ones from "${oldName}" will be named ${newName}.`, revert: () => { update((d) => undoRename(d, changes, prevRules)); setCatToast(null); } });
-    catTimer.current = setTimeout(() => setCatToast(null), 7000);
+    const r = applyPayeeRename(before, srcId, oldName, newName, false);
+    if (r.matches === 0) return;
+    showToast({
+      text: `Renamed this transaction only. ${r.matches} other "${oldName}" transaction${r.matches === 1 ? '' : 's'} not changed.`,
+      revert: () => setCatToast(null),
+      action: { label: `Rename all ${r.matches}`, run: () => {
+        const b2 = dbRef.current; const all = applyPayeeRename(b2, srcId, oldName, newName, true); const prevRules = b2.nameRules;
+        update((d) => applyPayeeRename(d, srcId, oldName, newName, true).db);
+        showToast({ text: `Renamed ${all.others} other transaction${all.others === 1 ? '' : 's'} to ${newName}.`, revert: () => { update((d) => undoRename(d, all.changes, prevRules)); setCatToast(null); } });
+      } },
+    });
   }
   const [detail, setDetail] = useState<Txn | null>(null);
   const [waNames, setWaNames] = useState<string[]>([]);
@@ -373,7 +381,8 @@ export default function App() {
       {catToast && (
         <div className="toast">
           {catToast.text}
-          <button onClick={catToast.revert}>Undo</button>
+          {catToast.action && <button onClick={catToast.action.run}>{catToast.action.label}</button>}
+          <button onClick={catToast.revert}>{catToast.action ? 'OK' : 'Undo'}</button>
         </div>
       )}
 
@@ -608,7 +617,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
           <div className="empty">Review queue is empty.</div>
         ) : (
           <>
-            {newCatFor && <NewCategorySheet kind={db.review.find((x) => x.id === newCatFor)?.kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCatFor(null)} onCreated={(n) => { const r = db.review.find((x) => x.id === newCatFor); if (r) { setCats((c) => { const m = { ...c, [r.id]: n }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) m[o.id] = n; return m; }); onCat(r.id, r.merchant, r.kind, n); } }} />}
+            {newCatFor && <NewCategorySheet kind={db.review.find((x) => x.id === newCatFor)?.kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCatFor(null)} onCreated={(n) => { const r = db.review.find((x) => x.id === newCatFor); if (r) { setCats((c) => { const m = { ...c, [r.id]: n }; return m; }); onCat(r.id, r.merchant, r.kind, n); } }} />}
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
               {[...db.review].sort(cmpReviewNewest).slice(0, 60).map((r) => (
@@ -620,7 +629,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant, r.kind) || r.category} onChange={(e) => { if (e.target.value === '__new') { setNewCatFor(r.id); return; } setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
+                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant, r.kind) || r.category} onChange={(e) => { if (e.target.value === '__new') { setNewCatFor(r.id); return; } setCats((c) => { const n = { ...c, [r.id]: e.target.value }; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
                       {(() => { const base = categoriesFor(db, r.kind); const cur = cats[r.id] || ruleCategory(db, r.merchant, r.kind) || r.category; return base.includes(cur) ? base : [cur, ...base]; })().map((c) => (
                         <option key={c} value={c}>{catIcon(db, c)} {c}</option>
                       ))}

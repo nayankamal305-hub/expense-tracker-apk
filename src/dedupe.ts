@@ -142,11 +142,14 @@ function samePayee(a: string, b: string): boolean {
 
 export interface CatChange { list: 'txns' | 'review'; id: string; prev: string }
 /** Set the category of one item AND of every other saved / Review item of the same receiver (same kind). Returns what changed so it can be undone. */
-export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, srcId: string, merchant: string, kind: string, category: string, learn: (d: D, m: string, c: string) => D): { db: D; changes: CatChange[]; others: number } {
+export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, srcId: string, merchant: string, kind: string, category: string, learn: (d: D, m: string, c: string) => D, all = false): { db: D; changes: CatChange[]; others: number; matches: number } {
   const changes: CatChange[] = [];
   // exactly the same name and the same kind: nothing else (not "contains", not "starts with", not other incomes / expenses)
   const same = nameKey(merchant);
-  const hit = (t: any) => t.id === srcId || (usable(merchant) && t.kind === kind && nameKey(t.merchant) === same);
+  const sameName = (t: any) => t.id !== srcId && usable(merchant) && t.kind === kind && nameKey(t.merchant) === same;
+  const matches = [...db.txns, ...db.review].filter((t: any) => sameName(t) && t.category !== category).length; // others that WOULD change if the user chooses "apply to all"
+  // default: this one transaction only. Others change only when the user explicitly chooses it (all = true).
+  const hit = (t: any) => t.id === srcId || (all && sameName(t));
   const mapList = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
     if (!hit(t)) return t;
     if (t.category === category) return t.userCat ? t : { ...t, userCat: true };
@@ -154,8 +157,8 @@ export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules
     return { ...t, category, userCat: true };
   });
   let out: D = { ...db, txns: mapList('txns'), review: mapList('review') };
-  if (kind === 'expense') out = learn(out, merchant, category); // future items of this receiver
-  return { db: out, changes, others: changes.filter((c) => c.id !== srcId).length };
+  if (all && kind === 'expense') out = learn(out, merchant, category); // future items of this exact name, only when the user chose "all"
+  return { db: out, changes, others: changes.filter((c) => c.id !== srcId).length, matches };
 }
 export function undoCategoryChange<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, changes: CatChange[], rules: any[]): D {
   const m = new Map(changes.map((c) => [c.list + c.id, c.prev]));
@@ -208,12 +211,14 @@ export function nameForItem(rules: Record<string, string> | undefined, t: { merc
 }
 export interface NameChange { list: 'txns' | 'review'; id: string; prev: string; prevRenamed?: boolean }
 /** The user renamed one item of a receiver: every item of that receiver gets the new name, and future ones too. */
-export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, srcId: string, oldName: string, newName: string): { db: D; changes: NameChange[]; others: number } {
+export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, srcId: string, oldName: string, newName: string, all = false): { db: D; changes: NameChange[]; others: number; matches: number } {
   const changes: NameChange[] = [];
   const src: any = [...db.txns, ...db.review].find((t: any) => t.id === srcId);
-  if (!src || !newName.trim() || nameKey(newName) === nameKey(oldName)) return { db, changes, others: 0 };
+  if (!src || !newName.trim() || nameKey(newName) === nameKey(oldName)) return { db, changes, others: 0, matches: 0 };
   const old = nameKey(oldName);
-  const hit = (t: any) => t.id !== srcId && usable(oldName) && t.kind === src.kind && nameKey(t.merchant) === old && t.merchant !== newName.trim();
+  const sameName = (t: any) => t.id !== srcId && usable(oldName) && t.kind === src.kind && nameKey(t.merchant) === old && t.merchant !== newName.trim();
+  const matches = [...db.txns, ...db.review].filter(sameName).length;
+  const hit = (t: any) => all && sameName(t); // default: only the edited transaction (the caller already renamed it)
   const map = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
     if (!hit(t)) return t;
     changes.push({ list, id: t.id, prev: t.merchant, prevRenamed: t.renamed });
@@ -221,8 +226,8 @@ export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRul
   });
   const rules = { ...(db.nameRules || {}) };
   // future alerts naming the same payer get the new name: keyed by the exact name written in the alert (and the old shown name)
-  if (usable(oldName)) { rules[old] = newName.trim(); for (const k of strictIds(src)) rules[k] = newName.trim(); }
-  return { db: { ...db, txns: map('txns'), review: map('review'), nameRules: rules }, changes, others: changes.length };
+  if (all && usable(oldName)) { rules[old] = newName.trim(); for (const k of strictIds(src)) rules[k] = newName.trim(); }
+  return { db: { ...db, txns: map('txns'), review: map('review'), nameRules: rules }, changes, others: changes.length, matches };
 }
 export function undoRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, changes: NameChange[], rules: Record<string, string> | undefined): D {
   const by = new Map(changes.map((c) => [c.id, c]));

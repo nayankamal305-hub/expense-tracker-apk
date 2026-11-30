@@ -259,13 +259,15 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   // the broken state: every income called "Cash" with category Refund
   const bad: any = { ...emptyDB(), txns: Object.keys(M).map((k) => mk(k, 'Cash', 'Refund')) };
   const good: any = { ...emptyDB(), txns: [mk('a', 'Pratham Kumar', 'Other Income'), mk('b', 'Rahul Sharma', 'Other Income'), mk('c', 'Priya Singh', 'Other Income'), mk('d', 'Pratham Kumar', 'Other Income'), mk('e', 'Refund', 'Refund'), mk('f', 'Salary', 'Salary'), mk('g', 'Bank credit', 'Other Income')] };
-  const r1 = applyPayeeRename(good, 'a', 'Pratham Kumar', 'Pratham');
+  const r1 = applyPayeeRename(good, 'a', 'Pratham Kumar', 'Pratham', true);
+  const rd = applyPayeeRename(good, 'a', 'Pratham Kumar', 'Pratham');
+  eq('default rename touches no other row, but reports 1 match', [rd.others, rd.matches, rd.db.txns.filter((x: any) => x.merchant === 'Pratham').length], [0, 1, 0]);
   eq('rename Pratham income: only the same name follows', r1.db.txns.filter((x: any) => x.merchant === 'Pratham').map((x: any) => x.id), ['d']);
   t('rename: other names untouched', ['b', 'c', 'e', 'f', 'g'].every((k, i) => r1.db.txns.find((x: any) => x.id === k)!.merchant === ['Rahul Sharma', 'Priya Singh', 'Refund', 'Salary', 'Bank credit'][i]));
   const r0 = applyPayeeRename(bad, 'a', 'Cash', 'Pratham');
   eq('renaming a shared "Cash" title changes nothing else', r0.others, 0);
   eq('rule saved only for the exact payer', Object.keys(r1.db.nameRules || {}).sort(), ['pratham kumar'.replace(/ /g, '')].sort());
-  const r2 = applyPayeeCategory(bad, 'c', 'Priya Singh', 'income', 'Business', learnRule);
+  const r2 = applyPayeeCategory(bad, 'c', 'Priya Singh', 'income', 'Business', learnRule, true);
   eq('category on one payer: only that payer', r2.db.txns.filter((x: any) => x.category === 'Business').map((x: any) => x.id), ['c']);
   eq('no income rule learned', r2.db.rules.length, 0);
   const r3 = applyPayeeRename({ ...bad, txns: [mk('x', 'Cash', 'Refund')].map((x) => ({ ...x, orig: undefined })).concat(bad.txns) }, 'x', 'Cash', 'Mom');
@@ -300,7 +302,9 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
 {
   const mk = (id: string, kind: string, merchant: string, category: string): any => ({ id, kind, amount: 1, merchant, category, date: '2026-11-30', source: 'sms', createdAt: 1 });
   const db: any = { ...emptyDB(), txns: [mk('1', 'expense', 'Sample Kumar', 'Other'), mk('2', 'expense', 'Sample Kumar', 'Other'), mk('3', 'expense', 'Sample Person', 'Other'), mk('4', 'income', 'Sample Kumar', 'Other Income'), mk('5', 'income', 'Npci Bhim', 'Other Income')] };
-  const r = applyPayeeCategory(db, '1', 'Sample Kumar', 'expense', 'Food & Dining', learnRule);
+  const r0 = applyPayeeCategory(db, '1', 'Sample Kumar', 'expense', 'Food & Dining', learnRule);
+  eq('default category change: only the edited row, 1 other match reported, no rule learned', [r0.db.txns.map((x: any) => x.category), r0.matches, r0.db.rules.length], [['Food & Dining', 'Other', 'Other', 'Other Income', 'Other Income'], 1, 0]);
+  const r = applyPayeeCategory(db, '1', 'Sample Kumar', 'expense', 'Food & Dining', learnRule, true);
   eq('category for one name: same-name expenses follow', r.db.txns.map((x: any) => x.category), ['Other', 'Food & Dining', 'Other', 'Other Income', 'Other Income'].map((c, i) => (i === 1 ? 'Food & Dining' : c)).map((c, i) => (i === 0 ? r.db.txns[0].category : c)));
   t('category for one name: other names and incomes untouched', r.db.txns[2].category === 'Other' && r.db.txns[3].category === 'Other Income' && r.db.txns[4].category === 'Other Income');
 }

@@ -131,9 +131,12 @@ function loadLegacy(): DB {
       localStorage.setItem('fix_names_v198', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
-    if (out.nameRules && Object.keys(out.nameRules).length) {
-      const ap = <T extends { merchant: string; orig?: string; kind?: any; renamed?: boolean }>(t: T): T => { if (t.renamed) return t; const n = nameForItem(out.nameRules, t); return n && n !== t.merchant ? { ...t, merchant: n, renamed: true } : t; };
-      out.txns = out.txns.map(ap); out.review = out.review.map(ap);
+    // Name rules used to be re-applied to every saved row on each start: one rename of "Help" renamed every income with that name after a restart.
+    // Rules now apply only to NEW alerts, and only if the user chose "rename all". Old rules came from the old bulk behaviour: dropped once.
+    if (!localStorage.getItem('name_rules_reset_v1942')) {
+      out.nameRules = {};
+      localStorage.setItem('name_rules_reset_v1942', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
     }
     if (!localStorage.getItem('review_auto_v1915')) {
       // no confirm step any more: what waits in Review goes into the ledger (flagged duplicates are dropped)
@@ -212,6 +215,7 @@ export function loadDB(): DB {
       const st = JSON.parse(raw2);
       if (st && st.v === 2) {
         const db = fromPaiseDB(st);
+        if (!localStorage.getItem('name_rules_reset_v1942')) { db.nameRules = {}; localStorage.setItem('name_rules_reset_v1942', '1'); } // old rules came from the bulk-rename behaviour
         return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
       }
     }
