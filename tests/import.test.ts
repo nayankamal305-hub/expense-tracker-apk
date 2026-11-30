@@ -38,3 +38,19 @@ import { rederiveNames } from '../src/repairLogic';
   console.log((isTableLayout([['Date', 'Narration', 'Debit', 'Credit', 'Balance'], ['01-01-2026', 'x', 5, '', 9]] as any) ? 'FAIL' : 'PASS') + ' bank statements (no Category column) still use the statement reader');
   setOwnNames([]);
 })();
+
+{
+  const { buildBuckets, totalsOf, compact, byOptions } = require('../src/charts');
+  const mk = (id: string, date: string, kind: string, amount: number) => ({ id, date, kind, amount, merchant: 'm', category: 'Other', createdAt: 1 });
+  const tx: any[] = [mk('1', '2026-01-05', 'income', 1000), mk('2', '2026-01-05', 'expense', 300), mk('3', '2026-02-10', 'expense', 200), mk('4', '2026-03-31', 'expense', 50), mk('5', '2026-02-11', 'transfer', 9999), mk('6', '2025-12-31', 'expense', 7777)];
+  const q = buildBuckets(tx, 'month', '2026-01-01', '2026-03-31');
+  console.log((q.length === 3 && q[0].inc === 1000 && q[0].exp === 300 && q[1].exp === 200 && q[2].exp === 50 && q.every((b: any) => b.n >= 1) ? 'PASS' : 'FAIL') + ' charts: quarter by month, transfers and other years excluded');
+  const w = buildBuckets(tx, 'week', '2026-01-01', '2026-03-31'); const d = buildBuckets(tx, 'day', '2026-01-01', '2026-01-31');
+  console.log((w.length === 13 && d.length === 31 && d[4].exp === 300 && w[0].inc === 1000 ? 'PASS' : 'FAIL') + ' charts: 13 weeks in a quarter, 31 days in January, values land on the right day');
+  const y = buildBuckets(tx, 'year', '2025-01-01', '2026-12-31'); const t = totalsOf(tx, '2026-01-01', '2026-12-31');
+  console.log((y.length === 2 && y[0].exp === 7777 && t.inc === 1000 && t.exp === 550 && t.sav === 450 ? 'PASS' : 'FAIL') + ' charts: year buckets and totals, savings = income - expense');
+  console.log((compact(1234) === '1.2k' && compact(150000) === '1.5L' && compact(25000000) === '2.5Cr' && byOptions('month').join() === 'day,week' ? 'PASS' : 'FAIL') + ' charts: Indian compact labels, group-by options');
+  const big: any[] = Array.from({ length: 4000 }, (_, i) => mk('b' + i, `20${16 + (i % 11)}-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`, i % 9 ? 'expense' : 'income', 100 + i));
+  const t0 = Date.now(); for (let k = 0; k < 20; k++) buildBuckets(big, 'month', '2016-01-01', '2026-12-31'); const ms = (Date.now() - t0) / 20;
+  console.log((ms < 20 ? 'PASS' : 'FAIL') + ' charts: 4000 rows grouped in ' + ms.toFixed(1) + ' ms per pass');
+}

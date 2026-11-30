@@ -2,7 +2,8 @@ import { getTheme, setTheme, Theme } from './theme';
 import { curSym } from './currency';
 import { PermCard, ReconnectCard } from './permCard';
 import { summarize } from './accounts';
-import { memo, useMemo, useState } from 'react';
+import { Suspense, lazy, memo, useMemo, useState } from 'react';
+const TrendCharts = lazy(() => import('./charts').then((m) => ({ default: m.TrendCharts })));
 import {
   DB,
   Txn,
@@ -267,46 +268,6 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   }, [tx]);
 
-  // Daily bars (month) or income-vs-expense line (quarter/year/all)
-  const chart = useMemo(() => {
-    if (period === 'month') {
-      const days: { label: string; exp: number; inc: number }[] = [];
-      const d0 = parseDate(s);
-      const dim = new Date(d0.getFullYear(), d0.getMonth() + 1, 0).getDate();
-      for (let d = 1; d <= dim; d++) {
-        const ds = toDateStr(new Date(d0.getFullYear(), d0.getMonth(), d));
-        const dayTx = db.txns.filter((t) => t.date === ds);
-        days.push({
-          label: String(d),
-          exp: dayTx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0),
-          inc: dayTx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0),
-        });
-      }
-      const max = Math.max(1, ...days.map((d) => (kind === 'expense' ? d.exp : d.inc)));
-      return { type: 'bars' as const, days, max };
-    }
-    // line: one point per month in range
-    const pts: { label: string; exp: number; inc: number }[] = [];
-    const sd = parseDate(s);
-    const ed = parseDate(e);
-    let y = sd.getFullYear();
-    let m = sd.getMonth();
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    while (y < ed.getFullYear() || (y === ed.getFullYear() && m <= ed.getMonth())) {
-      const key = `${y}-${String(m + 1).padStart(2, '0')}`;
-      const mTx = db.txns.filter((t) => monthKey(t.date) === key);
-      pts.push({
-        label: monthNames[m],
-        exp: mTx.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0),
-        inc: mTx.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0),
-      });
-      m++;
-      if (m > 11) { m = 0; y++; }
-    }
-    const max = Math.max(1, ...pts.map((p) => Math.max(p.exp, p.inc)));
-    return { type: 'line' as const, pts, max };
-  }, [period, s, e, db, kind]);
-
   const budgets = db.budgets.map((b) => {
     const spent = tx.filter((t) => t.category === b.category).reduce((a, t) => a + t.amount, 0);
     const scaled = period === 'month' ? budgetLimit(b, monthKey(anchor)) : (() => { let tot = 0; const sd = parseDate(s); for (let i = 0; i < months; i++) tot += budgetLimit(b, monthKey(toDateStr(new Date(sd.getFullYear(), sd.getMonth() + i, 1)))); return tot; })();
@@ -357,42 +318,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-title">{period === 'month' ? 'Daily spending' : 'Income vs expense'}</div>
-        {chart.type === 'bars' ? (
-          <div className="bars">
-            {chart.days.map((d) => (
-              <div key={d.label} className="bar-col" title={`${d.label}: ${fmtINR(kind === 'expense' ? d.exp : d.inc)}`}>
-                <div className="bar" style={{ height: `${Math.max(2, ((kind === 'expense' ? d.exp : d.inc) / chart.max) * 90)}px`, background: kind === 'expense' ? 'var(--neg)' : 'var(--pos)' }} />
-                <div className="bar-label">{d.label}</div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <svg viewBox="0 0 320 120" style={{ width: '100%' }}>
-            <line x1="0" y1="110" x2="320" y2="110" style={{ stroke: "var(--line)" }} />
-            {chart.pts.map((p, i) => {
-              const x = chart.pts.length === 1 ? 160 : (i / (chart.pts.length - 1)) * 300 + 10;
-              const yE = 110 - (p.exp / chart.max) * 95;
-              const yI = 110 - (p.inc / chart.max) * 95;
-              return (
-                <g key={p.label}>
-                  <circle cx={x} cy={yE} r="4" fill="#ff6b81" />
-                  <circle cx={x} cy={yI} r="4" fill="#2ed573" />
-                  {i > 0 && (
-                    <>
-                      <line x1={(chart.pts.length === 1 ? 160 : ((i - 1) / (chart.pts.length - 1)) * 300 + 10)} y1={110 - (chart.pts[i - 1].exp / chart.max) * 95} x2={x} y2={yE} stroke="#ff6b81" strokeWidth="2" />
-                      <line x1={(chart.pts.length === 1 ? 160 : ((i - 1) / (chart.pts.length - 1)) * 300 + 10)} y1={110 - (chart.pts[i - 1].inc / chart.max) * 95} x2={x} y2={yI} stroke="#2ed573" strokeWidth="2" />
-                    </>
-                  )}
-                  <text x={x} y="119" textAnchor="middle" style={{ fill: "var(--muted)" }} fontSize="9">{p.label}</text>
-                </g>
-              );
-            })}
-          </svg>
-        )}
-        <div className="legend"><span><i style={{ background: 'var(--neg)' }} /> Expense</span><span><i style={{ background: 'var(--pos)' }} /> Income</span></div>
-      </div>
+      <Suspense fallback={null}><TrendCharts db={db} period={period} anchor={anchor} kind={kind} onShift={(d) => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', d))} colorOf={(c) => categoryColor(db, c)} /></Suspense>
 
       <div className="card">
         <div className="card-title">Budgets {months > 1 ? `(× ${months} months)` : ''}</div>
@@ -740,7 +666,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.56 (build 69). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.57 (build 70). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
