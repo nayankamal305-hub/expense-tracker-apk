@@ -68,7 +68,7 @@ export function emptyDB(): DB {
 
 import { reparseSaved } from './parse';
 import { dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
-import { parseBankSMS, guessCategory as guessCategoryOf, notTxnReason } from './parse';
+import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
@@ -124,17 +124,17 @@ export function loadDB(): DB {
       const ap = <T extends { merchant: string; orig?: string; kind?: any; renamed?: boolean }>(t: T): T => { if (t.renamed) return t; const n = nameForItem(out.nameRules, t); return n && n !== t.merchant ? { ...t, merchant: n, renamed: true } : t; };
       out.txns = out.txns.map(ap); out.review = out.review.map(ap);
     }
-    if (!localStorage.getItem('ignore_v1910')) {
+    if (!localStorage.getItem('ignore_v1911')) {
       // email imports that are not completed debits/credits (promos, OTPs, statements, reminders, failed/pending) move to "Ignored": restorable, never deleted
       const ign: NonNullable<DB['ignored']> = [...(out.ignored || [])];
-      const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!notTxnReason(t.orig);
-      for (const t of out.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: notTxnReason(t.orig) || '', item: t });
-      for (const t of out.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: notTxnReason(t.orig) || '', item: t });
+      const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
+      for (const t of out.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
+      for (const t of out.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
       const ids = new Set(ign.map((x) => x.id));
       out.txns = out.txns.filter((t: any) => !ids.has(t.id));
       out.review = out.review.filter((t: any) => !ids.has(t.id));
       out.ignored = ign;
-      localStorage.setItem('ignore_v1910', '1');
+      localStorage.setItem('ignore_v1911', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
     if (!localStorage.getItem('seen_v195')) {

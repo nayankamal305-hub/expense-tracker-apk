@@ -402,3 +402,41 @@ export function notTxnReason(text: string): string | null {
   if (pm >= 0 && (vm < 0 || pm < vm)) return 'promo or offer';
   return null;
 }
+
+/* ---------- who may create an email transaction: real bank / card / UPI senders only ---------- */
+export const BANK_DOMAINS = [
+  'sbi.co.in', 'sbicard.com', 'onlinesbi.com', 'sbi.bank.in', 'hdfcbank.com', 'hdfcbank.net', 'hdfc.bank.in', 'icicibank.com', 'icici.bank.in', 'axisbank.com', 'axis.bank.in', 'kotak.com', 'kotak.bank.in', 'kotakbank.com',
+  'slice.bank.in', 'sliceit.com', 'yesbank.in', 'yes.bank.in', 'idfcfirstbank.com', 'idfcbank.com', 'indusind.com', 'indusindbank.com', 'pnb.co.in', 'pnbindia.in', 'bankofbaroda.com', 'bankofbaroda.co.in', 'bob.bank.in',
+  'canarabank.com', 'canarabank.in', 'unionbankofindia.co.in', 'unionbankofindia.bank.in', 'federalbank.co.in', 'rblbank.com', 'bandhanbank.com', 'aubank.in', 'idbibank.in', 'bankofindia.co.in', 'centralbank.in', 'iob.in',
+  'phonepe.com', 'paytm.com', 'paytmbank.com', 'bhimupi.org.in', 'npci.org.in', 'cred.club', 'jupiter.money', 'fi.money', 'onecard.fi', 'amex.com', 'americanexpress.com', 'hsbc.co.in', 'sc.com', 'citi.com', 'dbs.com',
+];
+const BANK_NAME = /\b(sbi|state bank|hdfc|icici|axis bank|kotak|slice|yes bank|idfc|indusind|pnb|punjab national|bank of baroda|canara|union bank|federal bank|rbl|bandhan|au small|phonepe|paytm|google pay|gpay|bhim|npci|cred|jupiter|onecard|american express|amex|hsbc|standard chartered|citi|dbs|idbi|bank of india)\b/i;
+const BANK_PKG = /(phonepe|paisa|paytm|bhim|npci|hdfc|sbi|icici|axis|kotak|slice|yesbank|idfc|indusind|pnb|barodaconnect|canara|unionbank|federal|rbl|bandhan|aubank|cred|jupiter|onecard|amex|hsbc|idbi)/i;
+export function senderDomain(from: string): string {
+  const m = (from || '').match(/[\w.+-]+@([\w.-]+\.[a-z]{2,})/i);
+  return m ? m[1].toLowerCase() : '';
+}
+/** from: raw From header (address, optionally with a name). extra: domains the user added in the sender list. */
+export function trustedMailSender(from: string, extra: string[] = []): boolean {
+  const d = senderDomain(from);
+  if (!d) return false;
+  const list = [...BANK_DOMAINS, ...extra.map((x) => x.toLowerCase().replace(/^.*@/, '').trim()).filter(Boolean)];
+  return list.some((x) => d === x || d.endsWith('.' + x));
+}
+/** Notification source: Gmail notifications only carry the sender NAME as title, bank/UPI apps are known by package. */
+export function trustedNotif(source: string, title: string, body: string, extra: string[] = []): boolean {
+  const pkg = source.replace(/^notif:/, '');
+  if (!/com\.google\.android\.gm|\.gm$/i.test(pkg) && source.startsWith('notif:')) return BANK_PKG.test(pkg);
+  const t = `${title || ''}`;
+  if (senderDomain(t)) return trustedMailSender(t, extra);
+  return BANK_NAME.test(t) || extra.some((x) => x && t.toLowerCase().includes(x.toLowerCase().split('.')[0]));
+}
+
+/** For emails already saved (the sender is not stored): the text must read like a bank / card / UPI alert. */
+export function badEmailReason(orig: string, origFrom = ''): string | null {
+  const w = notTxnReason(orig);
+  if (w) return w;
+  if (origFrom.startsWith('Gmail notification')) return null; // cut-off preview: the next Gmail read completes it or drops it
+  if (BANK_NAME.test(orig) || /\bxx\s?\d{3,4}\b|[x*]{2,}\d{3,4}\b|\b(?:a\/c|acct|account|card)\b[^.]{0,20}\d{4}\b|\bRRN\b|\bUTR\b|\bVPA\b|@(?:ok|ybl|paytm|upi|axl|ibl|sbi|icici|hdfcbank|okhdfcbank|oksbi|okaxis|slc)\b/i.test(orig)) return null;
+  return 'not from a bank / UPI sender';
+}

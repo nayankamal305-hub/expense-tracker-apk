@@ -1,5 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
-import { parseBankSMS, toReviewItem, notTxnReason } from './parse';
+import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender } from './parse';
 import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
 import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
@@ -194,8 +194,10 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         read++;
         const text = (await bodyOf(msg.payload, token, id)) || cleanText(msg.snippet || '');
         const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
+        const rawFrom = String((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '');
         const frm = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '').slice(0, 40);
         const note = (v: string) => { if (log.length < 15) log.push({ s: subj.slice(0, 50), f: frm, v }); };
+        if (!trustedMailSender(rawFrom, db.emailSenders)) { note('skipped: not a bank/UPI sender'); continue; }
         if (!looksLikeAlert(`${subj}. ${text}`)) { note('skipped: no money-movement words'); continue; }
         const why = notTxnReason(`${subj}. ${text}`);
         if (why) { note('skipped: ' + why); continue; }

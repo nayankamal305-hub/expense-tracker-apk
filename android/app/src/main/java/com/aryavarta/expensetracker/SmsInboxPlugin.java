@@ -35,6 +35,16 @@ import org.json.JSONObject;
 )
 public class SmsInboxPlugin extends Plugin {
 
+    @Override
+    public void load() {
+        Queue.onAdd = () -> notifyListeners("queued", new JSObject());
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        Queue.onAdd = null;
+    }
+
     @PluginMethod
     public void getMessages(PluginCall call) {
         if (getPermissionState("sms") != PermissionState.GRANTED) {

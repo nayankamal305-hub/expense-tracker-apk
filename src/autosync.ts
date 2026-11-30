@@ -2,7 +2,7 @@ import { Preferences } from '@capacitor/preferences';
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
-import { parseBankSMS, toReviewItem, looksLikeBankSMS, notTxnReason } from './parse';
+import { parseBankSMS, toReviewItem, looksLikeBankSMS, notTxnReason, trustedMailSender, trustedNotif } from './parse';
 import { isDup, richness, fingerprints } from './dedupe';
 import { looksLikeAlert, noteMailStatus, receivedDate } from './google';
 import type { GmailUpgrade } from './google';
@@ -73,7 +73,11 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
     if (isEmail && !isShare && !looksLikeAlert(text)) continue;
-    if (isEmail && !isShare && notTxnReason(text)) continue;
+    if (isEmail && !isShare) {
+      if (m.source.startsWith('gmailapi:')) { const fr = m.source.slice(m.source.indexOf('|') + 1); if (m.source.includes('|') && !trustedMailSender(fr, db.emailSenders)) continue; }
+      else if (!trustedNotif(m.source, m.title || '', m.body, db.emailSenders)) continue;
+      if (notTxnReason(text)) continue;
+    }
     const p = parseBankSMS(text);
     if (!p) continue;
     if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { catIcon } from './cat';
-import { notTxnReason } from './parse';
+import { badEmailReason } from './parse';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
@@ -128,7 +128,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <IgnoredCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 23).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 25).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -492,9 +492,9 @@ function IgnoredCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
   const list = db.ignored || [];
   const scan = () => update((d) => {
     const ign = [...(d.ignored || [])];
-    const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!notTxnReason(t.orig);
-    for (const t of d.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: notTxnReason(t.orig) || '', item: t });
-    for (const t of d.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: notTxnReason(t.orig) || '', item: t });
+    const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!badEmailReason(t.orig, t.origFrom || "");
+    for (const t of d.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
+    for (const t of d.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: badEmailReason(t.orig, t.origFrom || "") || '', item: t });
     const ids = new Set(ign.map((x) => x.id));
     return { ...d, txns: d.txns.filter((t) => !ids.has(t.id)), review: d.review.filter((t) => !ids.has(t.id)), ignored: ign };
   });

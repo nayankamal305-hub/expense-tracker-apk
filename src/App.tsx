@@ -25,7 +25,7 @@ import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
-import { autoSync } from './autosync';
+import { autoSync, SmsInbox } from './autosync';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
 import {
   SmsScreen,
@@ -141,7 +141,7 @@ export default function App() {
     return () => { clearInterval(t); clearTimeout(first); document.removeEventListener('visibilitychange', vis); };
   }, []);
 
-  // Gmail API sync (all signed-in accounts) every 5 minutes
+  // Gmail API sync (all signed-in accounts) every minute while open
   useEffect(() => {
     let busy = false;
     const run = async () => {
@@ -164,14 +164,16 @@ export default function App() {
       } catch (e: any) { await noteMailStatus({ email: 'Gmail', read: 0, found: 0, completed: 0, error: String(e?.message || e).slice(0, 140) }); }
       busy = false;
     };
-    const first = setTimeout(run, 4000);
-    const t = setInterval(run, 300000);
-    const now = () => { setTimeout(run, 15000); setTimeout(run, 90000); };
+    const first = setTimeout(run, 1500);
+    const t = setInterval(run, 60000);
+    const vis = () => { if (document.visibilityState === 'visible') run(); };
+    document.addEventListener('visibilitychange', vis);
+    const now = () => { setTimeout(run, 4000); setTimeout(run, 30000); };
     window.addEventListener('et-gmail-now', now);
-    return () => { clearTimeout(first); clearInterval(t); window.removeEventListener('et-gmail-now', now); };
+    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
   }, []);
 
-  // Automatic sync: on open, when the app comes back to the front, and every 20 s while open.
+  // Automatic sync: on open, when the app comes back to the front, and every 10 s while open, plus instantly when the phone queues a new SMS or notification.
   useEffect(() => {
     let busy = false;
     const run = async () => {
@@ -192,11 +194,14 @@ export default function App() {
       } catch { /* ignore */ }
       busy = false;
     };
-    const first = setTimeout(run, 1800); // after the first paint
-    const t = setInterval(run, 20000);
+    const first = setTimeout(run, 1200); // right after the first paint
+    const t = setInterval(run, 10000);
     const vis = () => { if (document.visibilityState === 'visible') run(); };
     document.addEventListener('visibilitychange', vis);
-    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+    // real time: the phone tells the app the moment an SMS or notification is queued
+    let sub: any = null;
+    try { Promise.resolve((SmsInbox as any).addListener('queued', () => { setTimeout(run, 200); })).then((h: any) => { sub = h; }).catch(() => {}); } catch { /* web */ }
+    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); try { sub?.remove?.(); } catch { /* ignore */ } };
   }, []);
 
   const ctx: Ctx = {

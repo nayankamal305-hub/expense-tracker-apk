@@ -7,6 +7,8 @@ import org.json.JSONObject;
 
 /** Tiny persistent queue of incoming SMS / notifications, drained by the web layer. */
 public class Queue {
+    /** Set by the plugin while the app is open: tells the web layer a new SMS / notification just arrived. */
+    public static volatile Runnable onAdd;
     private static final String PREFS = "et_queue";
     private static final String KEY = "items";
 
@@ -25,6 +27,7 @@ public class Queue {
             int start = Math.max(0, arr.length() - 200);
             for (int i = start; i < arr.length(); i++) out.put(arr.get(i));
             sp.edit().putString(KEY, out.toString()).apply();
+            Runnable r = onAdd; if (r != null) { try { r.run(); } catch (Exception ignored2) { } }
         } catch (Exception ignored) { }
     }
 

@@ -144,10 +144,11 @@ public class BgWorker extends Worker {
                     String text = (out[0].isEmpty() || htmlText.length() > out[0].length() * 1.3) && !htmlText.isEmpty() ? htmlText : out[0];
                     if (text.isEmpty()) text = m.optString("snippet");
                     String subj = "";
+                    String frm = "";
                     JSONArray hs = m.optJSONObject("payload") == null ? null : m.optJSONObject("payload").optJSONArray("headers");
-                    if (hs != null) for (int k = 0; k < hs.length(); k++) if ("subject".equalsIgnoreCase(hs.getJSONObject(k).optString("name"))) subj = hs.getJSONObject(k).optString("value");
+                    if (hs != null) for (int k = 0; k < hs.length(); k++) if ("subject".equalsIgnoreCase(hs.getJSONObject(k).optString("name"))) subj = hs.getJSONObject(k).optString("value"); else if ("from".equalsIgnoreCase(hs.getJSONObject(k).optString("name"))) frm = hs.getJSONObject(k).optString("value");
                     if (text.length() > 6000) text = text.substring(0, 6000);
-                    Queue.add(c, "gmailapi:" + email, email, subj, text, Long.parseLong(m.optString("internalDate", String.valueOf(System.currentTimeMillis()))));
+                    Queue.add(c, "gmailapi:" + email + "|" + frm.replace("|", " "), email, subj, text, Long.parseLong(m.optString("internalDate", String.valueOf(System.currentTimeMillis()))));
                 }
                 sp.edit().putLong("mailAt_" + email, System.currentTimeMillis()).apply();
             } catch (Exception e) { err = email + ": " + e.getMessage(); }
