@@ -56,24 +56,32 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   }
 
   const transfer = isOwnTransfer(merchant, text);
-  return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
+  return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, rrnName ? 100 : 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
 }
 
 /** Income emails: the payer is the text right before the RRN (same line, or the line above), without a leading "From". "From" can occur many times in a mail, RRN once. */
 export function nameBeforeRrn(raw: string): string {
-  const lines = String(raw || '').split(/\r?\n/).map((x) => x.trim());
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(.*?)\bRRN\b\s*:?\s*\d/i);
-    if (!m) continue;
-    let pre = m[1].trim();
-    if (!pre) { let j = i - 1; while (j >= 0 && !lines[j]) j--; pre = j >= 0 ? lines[j] : ''; }
-    pre = pre.split(/\bvia UPI\b\.?|[.:](?:\s|$)|\bTransaction\b/i).pop()!.trim();
-    pre = pre.replace(/^(?:received\s+)?(?:from|by|sender|payer|remitter)\b\s*:?\s*/i, '');
-    const n = cleanName(pre);
-    if (n.length < 2 || /^\d+$/.test(n) || /^(?:rs\.?|inr|₹)\s*\d/i.test(n) || NOISE.test(n.split(' ')[0]) || /@/.test(pre)) return '';
-    return /^(?:npci|bhim)\b/i.test(n) ? n.toUpperCase().replace(/^NPCI BHIM$/, 'NPCI BHIM') : titleCase(n);
+  const text = String(raw || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+  const rm = text.match(/\bRRN\b\s*:?\s*\d/i);
+  if (!rm || rm.index === undefined) return '';
+  const before = text.slice(0, rm.index);
+  const bad = /\b(?:credited|debited|account|a\/c|via UPI|Transaction|Hi|Dear)\b|[₹@]|\b(?:rs|inr)\.?\s*\d/i;
+  let name = '';
+  // everything between the last "From" and RRN, line breaks collapsed, whole and untruncated
+  let last = -1, fl = 0; const re = /\b(?:From|FROM)\b[ \t]*:?[ \t]*/g; let fm: RegExpExecArray | null;
+  while ((fm = re.exec(before))) { last = fm.index; fl = fm[0].length; }
+  if (last >= 0) { const cand = before.slice(last + fl).replace(/\s+/g, ' ').trim(); if (cand && !bad.test(cand)) name = cand; }
+  if (!name) { // no From: the line right before RRN (or the text before RRN on its own line)
+    const ls = before.split(/\r?\n/); let cand = (ls.pop() || '').trim(); let j = ls.length - 1;
+    while (!cand && j >= 0) cand = ls[j--].trim();
+    cand = cand.split(/\bvia UPI\b\.?|[.:](?:\s|$)/i).pop()!.trim();
+    if (cand && !bad.test(cand)) name = cand.replace(/\s+/g, ' ');
   }
-  return '';
+  name = name.replace(/[\s:;,-]+$/, '').trim();
+  if (name.length < 2 || name.length > 100 || /^\d+$/.test(name) || NOISE.test(name.split(' ')[0])) return '';
+  if (/^(?:npci|bhim)\b/i.test(name)) return name.toUpperCase().replace(/^NPCI BHIM$/, 'NPCI BHIM');
+  const flat = name === name.toUpperCase() || name === name.toLowerCase();
+  return flat ? name.toLowerCase().replace(/(^|[\s(.&'-])([a-z])/g, (_, a2, c) => a2 + c.toUpperCase()) : name;
 }
 
 let EXTRA_OWN: string[] = [];
