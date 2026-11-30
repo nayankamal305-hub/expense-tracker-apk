@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { catIcon } from './cat';
+import { notTxnReason } from './parse';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
@@ -124,9 +125,10 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
   return (
     <ScreenShell title="Email auto-sync" back={ctx.back}>
       <MailStatusCard db={db} update={ctx.update} />
+      <IgnoredCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 21).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 23).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -484,3 +486,41 @@ export async function captureReceipt(): Promise<string | null> {
 }
 
 export type { Txn };
+
+function IgnoredCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [open, setOpen] = useState(false);
+  const list = db.ignored || [];
+  const scan = () => update((d) => {
+    const ign = [...(d.ignored || [])];
+    const bad = (t: any) => t.source === 'email' && !t.renamed && !!t.orig && !!notTxnReason(t.orig);
+    for (const t of d.txns as any[]) if (bad(t)) ign.push({ id: t.id, from: 'txns', why: notTxnReason(t.orig) || '', item: t });
+    for (const t of d.review as any[]) if (bad(t)) ign.push({ id: t.id, from: 'review', why: notTxnReason(t.orig) || '', item: t });
+    const ids = new Set(ign.map((x) => x.id));
+    return { ...d, txns: d.txns.filter((t) => !ids.has(t.id)), review: d.review.filter((t) => !ids.has(t.id)), ignored: ign };
+  });
+  const restore = (id: string) => update((d) => {
+    const x = (d.ignored || []).find((i) => i.id === id);
+    if (!x) return d;
+    const rest = (d.ignored || []).filter((i) => i.id !== id);
+    return x.from === 'txns' ? { ...d, txns: [x.item, ...d.txns], ignored: rest } : { ...d, review: [x.item, ...d.review], ignored: rest };
+  });
+  return (
+    <div className="card">
+      <div className="card-title">Ignored emails ({list.length})</div>
+      <div className="sub">Emails that are not real payments (offers, OTPs, statements, reminders, failed or pending) are kept here, not imported. Nothing is deleted: tap Restore to bring one back.</div>
+      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+        <button className="btn-small" onClick={scan}>Clean up now</button>
+        {list.length > 0 && <button className="btn-small" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} list</button>}
+      </div>
+      {open && list.map((x) => (
+        <div key={x.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{x.item.merchant} · {fmtINR(x.item.amount)}</div>
+            <div className="sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.why} · {String(x.item.orig || '').slice(0, 60)}</div>
+          </div>
+          <button className="btn-small" onClick={() => restore(x.id)}>Restore</button>
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -2,7 +2,7 @@ import { Preferences } from '@capacitor/preferences';
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { DB, ReviewItem } from './types';
 import { timeOf, cleanText } from './store';
-import { parseBankSMS, toReviewItem, looksLikeBankSMS } from './parse';
+import { parseBankSMS, toReviewItem, looksLikeBankSMS, notTxnReason } from './parse';
 import { isDup, richness, fingerprints } from './dedupe';
 import { looksLikeAlert, noteMailStatus, receivedDate } from './google';
 import type { GmailUpgrade } from './google';
@@ -73,6 +73,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
     if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
     if (isEmail && !isShare && !looksLikeAlert(text)) continue;
+    if (isEmail && !isShare && notTxnReason(text)) continue;
     const p = parseBankSMS(text);
     if (!p) continue;
     if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);

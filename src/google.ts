@@ -1,5 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
-import { parseBankSMS, toReviewItem } from './parse';
+import { parseBankSMS, toReviewItem, notTxnReason } from './parse';
 import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
 import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
@@ -197,6 +197,8 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         const frm = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '').slice(0, 40);
         const note = (v: string) => { if (log.length < 15) log.push({ s: subj.slice(0, 50), f: frm, v }); };
         if (!looksLikeAlert(`${subj}. ${text}`)) { note('skipped: no money-movement words'); continue; }
+        const why = notTxnReason(`${subj}. ${text}`);
+        if (why) { note('skipped: ' + why); continue; }
         const p = parseBankSMS(`${subj}. ${text}`);
         if (!p) { note('skipped: could not read an amount'); continue; }
         const ts = Number(msg.internalDate) || Date.now();

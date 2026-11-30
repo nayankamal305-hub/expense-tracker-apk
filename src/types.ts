@@ -128,6 +128,7 @@ export interface DB {
   backupTime: string; // HH:MM
   nameRules?: Record<string, string>; // receiver (normalised) -> the name the user chose: applies to all past and future items of that receiver
   seen?: string[]; // fingerprints of every SMS / email payment ever read: nothing is added twice, even after confirm, delete, edit or restore
+  ignored?: { id: string; from: 'txns' | 'review'; why: string; item: any }[]; // email items that were not real transactions: kept here, restorable
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
   trackers: Tracker[];

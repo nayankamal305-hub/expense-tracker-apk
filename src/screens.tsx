@@ -224,6 +224,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   const [period, setPeriod] = useState<Period>('month');
   const [anchor, setAnchor] = useState(todayStr());
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
+  const [catSel, setCatSel] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [showCatForm, setShowCatForm] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -340,7 +341,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         <div style={{ fontSize: 28, fontWeight: 800 }}>{fmtINR(total)}</div>
         <div className="sub">{tx.length} transaction{tx.length === 1 ? '' : 's'}</div>
         <div style={{ marginTop: 12 }}>
-          <Donut segments={byCat} total={total} centerLabel={kind === 'expense' ? 'Spent' : 'Income'} />
+          <Donut segments={byCat} total={total} centerLabel={kind === 'expense' ? 'Spent' : 'Income'} onPick={setCatSel} />
         </div>
       </div>
 
@@ -426,11 +427,12 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
 
+      {catSel && <CatTxnSheet db={db} label={catSel} kind={kind} list={tx.filter((t) => t.category === catSel)} periodText={periodLabel(period, anchor)} close={() => setCatSel(null)} onEdit={(t) => { setCatSel(null); ctx.openDetail(t); }} onDelete={ctx.deleteTxn} />}
       {byCat.length > 0 && (
         <div className="card">
-          <div className="card-title">Categories</div>
+          <div className="card-title">Categories <span className="sub">(tap to see all)</span></div>
           {byCat.map((c) => (
-            <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+            <div key={c.label} onClick={() => setCatSel(c.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '6px 0', cursor: 'pointer' }}>
               <span>{c.icon} {c.label} <span style={{ color: 'var(--muted)' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
             </div>
@@ -705,7 +707,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.9 (build 22). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.10 (build 23). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
@@ -733,8 +735,42 @@ function ProfileCard() {
 
 /* ---------- Pie slice detail + insights ---------- */
 
+type SortMode = 'recent' | 'high' | 'low';
+function sortTx(list: Txn[], mode: SortMode): Txn[] {
+  const a = [...list];
+  if (mode === 'high') return a.sort((x, y) => y.amount - x.amount);
+  if (mode === 'low') return a.sort((x, y) => x.amount - y.amount);
+  return a.sort((x, y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')));
+}
+function SortChips({ mode, setMode }: { mode: SortMode; setMode: (m: SortMode) => void }) {
+  return (
+    <div style={{ display: 'flex', gap: 6, margin: '6px 0' }}>
+      {([['recent', 'Most recent'], ['high', 'High → low'], ['low', 'Low → high']] as [SortMode, string][]).map(([m, l]) => (
+        <button key={m} className="chip" style={mode === m ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => setMode(m)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+function CatTxnSheet({ db, label, kind, list, periodText, close, onEdit, onDelete }: { db: DB; label: string; kind: string; list: Txn[]; periodText: string; close: () => void; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
+  const [mode, setMode] = useState<SortMode>('recent');
+  const total = list.reduce((a, t) => a + t.amount, 0);
+  return (
+    <div className="sheet-backdrop" onClick={close}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title"><CatIcon db={db} name={label} size={30} /> {label}</div>
+        <div className="sub">{periodText} · {list.length} {kind} transaction{list.length === 1 ? '' : 's'}</div>
+        <div style={{ fontSize: 28, fontWeight: 800, margin: '6px 0' }}>{fmtINR(total)}</div>
+        <SortChips mode={mode} setMode={setMode} />
+        {sortTx(list, mode).map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
+        <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={close}>Close</button>
+      </div>
+    </div>
+  );
+}
+
 function CategorySheet({ db, label, thisMonth, prevMonth, close, onEdit, onDelete }: { db: DB; label: string; thisMonth: Txn[]; prevMonth: Txn[]; close: () => void; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
-  const list = thisMonth.filter((t) => t.kind === 'expense' && t.category === label).sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  const [mode, setMode] = useState<SortMode>('recent');
+  const list = thisMonth.filter((t) => t.kind === 'expense' && t.category === label);
   const total = list.reduce((a, t) => a + t.amount, 0);
   const all = thisMonth.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
   const prev = prevMonth.filter((t) => t.kind === 'expense' && t.category === label).reduce((a, t) => a + t.amount, 0);
@@ -766,7 +802,8 @@ function CategorySheet({ db, label, thisMonth, prevMonth, close, onEdit, onDelet
           </div>
         ))}
         <div className="card-title" style={{ marginTop: 12 }}>All transactions</div>
-        {list.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
+        <SortChips mode={mode} setMode={setMode} />
+        {sortTx(list, mode).map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
         <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={close}>Close</button>
       </div>
     </div>
