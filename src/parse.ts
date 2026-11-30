@@ -105,6 +105,12 @@ function vpaName(vpa: string): string {
 }
 /** Who the money went to / came from, from real Indian bank alert formats. */
 export function extractMerchant(text: string, credit: boolean): string {
+  const n = extractMerchantRaw(text, credit);
+  if (/^(?:npci\s+)?bhim$/i.test(n.trim())) return 'UPI (BHIM)'; // no real counterparty in the alert
+  if (credit && /\binterest\b/i.test(n) && !/\bupi\b/i.test(text)) return 'Bank interest';
+  return n;
+}
+function extractMerchantRaw(text: string, credit: boolean): string {
   const t = text.replace(/\s+/g, ' ');
   const ok = (n: string) => n.length >= 2 && !NOISE.test(n.split(' ')[0]) && !/^\d+$/.test(n);
   let m: RegExpMatchArray | null;
@@ -245,10 +251,10 @@ export function guessCategory(merchant: string, kind: 'expense' | 'income'): str
     ['Fuel', /petrol|petroleum|\bfuel|diesel|\bcng\b|\blpg\b|filling station|service station|\bpump\b|bharat petroleum|bpcl|hpcl|hindustan petroleum|\bhp\b(?! gas)|indian oil|iocl|indianoil|\bshell\b|nayara|essar|reliance bp|jio-bp|jio bp|energy station|fuels?\b/],
     ['Health', /pharm|medic|medical|chemist|apollo|1mg|netmeds|practo|hospital|clinic|doctor|\bdr\b|dental|diagnos|pathlab|\blab\b|healthcare|wellness|optical|lenskart|physio|gym|fitness|cult fit|cultfit/],
     ['Groceries', /bigbasket|big basket|blinkit|grofers|zepto|instamart|jiomart|dmart|d mart|grocer|kirana|supermarket|super market|reliance fresh|reliance smart|more retail|spencer|nature basket|milk|dairy|amul|mother dairy|vegetable|sabzi|fruit|general store|provision|bazaar|bazar|mart /],
-    ['Food & Dining', /swiggy|zomato|eatsure|dominos|domino|pizza|burger|kfc|mcdonald|subway|starbucks|chaayos|chai|tea |cafe|coffee|bakery|biryani|restaurant|restro|dhaba|hotel food|bhojanalay|vada pav|pav bhaji|lassi|snacks|kitchen|sweets|haldiram|bikaner|tiffin|mess |canteen|juice|ice cream|icecream|baskin|barbeque|food|dining|eatery|bhojan|thali|paratha|dosa|momo|wow |faasos|behrouz|box8|magicpin/],
+    ['Food & Dining', /swiggy|zomato|eatsure|dominos|domino|pizza|burger|kfc|mcdonald|subway|starbucks|chaayos|chai|tea |cafe|coffee|bakery|biryani|restaurant|restro|dhaba|hotel food|tadka|\bmess\b|canteen|tiffin|bhojanalay|vada pav|pav bhaji|lassi|snacks|kitchen|sweets|haldiram|bikaner|tiffin|mess |canteen|juice|ice cream|icecream|baskin|barbeque|food|dining|eatery|bhojan|thali|paratha|dosa|momo|wow |faasos|behrouz|box8|magicpin/],
     ['Transport', /uber|\bola\b|ola cab|rapido|namma yatri|meru|blu smart|cab |taxi|metro|dmrc|irctc|railway|redbus|abhibus|ksrtc|msrtc|bmtc|best bus|bus |fastag|toll|parking|auto |indigo|air india|vistara|spicejet|akasa|airlines|airways/],
-    ['Travel', /makemytrip|goibibo|cleartrip|ixigo|yatra|easemytrip|airbnb|oyo|treebo|fabhotel|hotel|resort|homestay|hostel|trip|tour|travels/],
-    ['Entertainment', /netflix|prime video|hotstar|disney|spotify|gaana|jiosaavn|youtube|zee5|sonyliv|sony liv|bookmyshow|pvr|inox|cinema|movie|steam|playstation|xbox|google play|app store|apple.com|games?\b|dream11|mpl|gaming/],
+    ['Travel', /makemytrip|goibibo|cleartrip|ixigo|yatra|easemytrip|airbnb|oyo|treebo|fabhotel|\bhotel\b(?!.*(?:tadka|dhaba|veg|restaurant|biryani|food|tiffin|mess|canteen|bhojan))|resort|homestay|hostel|trip|tour|travels/],
+    ['Entertainment', /netflix|prime video|hotstar|disney|spotify|gaana|jiosaavn|youtube|zee5|sonyliv|sony liv|bookmyshow|pvr|inox|cinema|movie|steam|playstation|xbox|google play|app store|apple.com|games?\b|dream11|\bmpl\b|gaming/],
     ['Bills & Utilities', /electric|bescom|msedcl|mseb|tata power|adani electricity|torrent power|bijli|gas|mahanagar|indane|hp gas|bharatgas|water|broadband|wifi|act fibernet|jio|airtel|\bvi\b|vodafone|idea|bsnl|recharge|postpaid|prepaid|dth|dish tv|tata play|tatasky|sun direct|rent|maintenance|society|insurance|lic |premium|emi|loan|credit card bill|cred |municipal|property tax|challan/],
     ['Education', /school|college|university|institute|academy|tuition|coaching|course|udemy|coursera|byju|unacademy|physics wallah|vedantu|exam|fees|library|books?\b|stationery|upgrad|skillshare/],
     ['Shopping', /amazon|flipkart|myntra|ajio|meesho|nykaa|tata cliq|snapdeal|croma|reliance digital|vijay sales|decathlon|nike|adidas|puma|zara|h&m|lifestyle|pantaloons|westside|max fashion|shoppers stop|ikea|pepperfry|urban ladder|mall|mobile|electronics|garments|fashion|boutique|footwear|jewel|store|shop|mart/],
