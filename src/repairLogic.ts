@@ -63,6 +63,7 @@ export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unrea
   const generic = /^(?:(?:npci\s+)?bhim(?:\s+upi)?|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash|upi|slice)$/i;
   for (const t of db.txns) {
     if (t.source === 'manual' || (t.kind as string) === 'transfer') continue;
+    if (isOwnLoose(t.merchant)) { changes.push({ id: t.id, prev: t.merchant, to: t.merchant, prevKind: t.kind, prevCat: t.category, toTransfer: true }); continue; }
     const isGen = generic.test(t.merchant.trim());
     const text = [t.orig, (t as any).raw, (t as any).note].filter(Boolean).join('\n');
     if (!text) { if (generic.test(t.merchant.trim())) un.noMessage++; continue; }

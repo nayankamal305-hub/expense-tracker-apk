@@ -55,7 +55,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
     }
   }
 
-  const transfer = isOwnTransfer(merchant, text) || (!!rrnName && isOwnLoose(rrnName));
+  const transfer = isOwnTransfer(merchant, text) || (!!rrnName && isOwnLoose(rrnName)) || isOwnLoose(merchant);
   return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, rrnName ? 100 : 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
 }
 
@@ -115,11 +115,14 @@ function ownNames(): string[] {
   return out;
 }
 const toks = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
-/** Loose own-name check for the name written before RRN: Kamal, Nayan, Kamal Nayan, KAMAL NAYAN (every word of the name is one of the words of the user's own name). */
+/** Own-name check, by "includes": every word of the name is one of the user's words (Kamal, Nayan, Kamal Nayan), OR the name contains all words of a multi-word own name in any order with extra words allowed (Nayan Kamal, KAMAL NAYAN KUMAR). One shared word plus a different word (Kamal Sharma) is NOT own. */
 export function isOwnLoose(name: string): boolean {
   const m = toks(name); if (!m.length) return false;
-  const own = new Set<string>(); for (const n of ownNames()) for (const w of toks(n)) own.add(w);
-  return m.every((w) => own.has(w));
+  const own = new Set<string>(); const sets: string[][] = [];
+  for (const n of ownNames()) { const t = toks(n); sets.push(t); for (const w of t) own.add(w); }
+  if (m.every((w) => own.has(w))) return true;
+  const mw = new Set(m);
+  return sets.some((t) => t.length >= 2 && t.every((w) => mw.has(w)));
 }
 /** True when the other side is the user: their own name (profile name) or the alert says own account / self transfer. */
 export function isOwnTransfer(merchant: string, text: string): boolean {

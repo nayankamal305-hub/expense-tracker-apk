@@ -1,5 +1,5 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
-import { senderName, parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
+import { isOwnLoose, senderName, parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
 import { balances, GroupData, enc, dec } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
@@ -415,4 +415,19 @@ process.exit(fail ? 1 : 0);
   console.log((['a', 'b', 'c', 'd', 'e'].every((i) => nm(i) === 'Asha Rao') && nm('h') === 'Ravi K' ? 'PASS' : 'FAIL') + ' bulk: layouts a-e and h named from their text');
   console.log((nm('f') === 'Bhim' && nm('g') === 'Bhim' && nm('i') === 'My Landlord' ? 'PASS' : 'FAIL') + ' bulk: no message / no name stays Bhim, hand-typed name stays');
   console.log((r1.changes.length === 6 && r2.changes.length === 0 && r2.unreadable.noMessage === 1 && r2.unreadable.noName === 1 ? 'PASS' : 'FAIL') + ' counts: pass1 changed ' + r1.changes.length + ', pass2 changed ' + r2.changes.length + ', no message ' + r2.unreadable.noMessage + ', no name ' + r2.unreadable.noName);
+}
+
+{
+  setOwnNames(['Kamal Nayan']);
+  const yes = ['Kamal Nayan', 'KAMAL NAYAN', 'Kamal', 'Nayan', 'Nayan Kamal', 'KAMAL NAYAN KUMAR', 'Mr Kamal Nayan Kumar', 'kamal'];
+  const no = ['Kamal Sharma', 'Nayan Patel', 'Kamala Devi', 'Prathmesh Ganesh Sikwal', 'Kamal Traders', 'Bhim'];
+  console.log((yes.every((n) => isOwnLoose(n)) ? 'PASS' : 'FAIL') + ' own-name includes: ' + yes.filter((n) => !isOwnLoose(n)).join('|'));
+  console.log((no.every((n) => !isOwnLoose(n)) ? 'PASS' : 'FAIL') + ' own-name ambiguous/other stay normal: wrongly matched ' + no.filter((n) => isOwnLoose(n)).join('|'));
+  const mk = (id: string, merchant: string, kind: string, source = 'sms') => ({ id, kind, amount: 100, merchant, category: kind === 'income' ? 'Other Income' : 'Other', date: '2026-11-29', source, createdAt: 1, orig: 'x' });
+  const dbx: any = { ...emptyDB(), txns: [mk('1', 'Nayan Kamal', 'income'), mk('2', 'KAMAL NAYAN KUMAR', 'expense'), mk('3', 'Kamal Sharma', 'expense'), mk('4', 'Kamal', 'income', 'manual'), mk('5', 'Kamal', 'expense', 'email')] };
+  const r = rederiveNames(dbx); const d2 = applyRederived(dbx, r.changes);
+  const k = (id: string) => (d2.txns.find((x: any) => x.id === id) as any).kind;
+  console.log((k('1') === 'transfer' && k('2') === 'transfer' && k('5') === 'transfer' && k('3') === 'expense' && k('4') === 'income' ? 'PASS' : 'FAIL') + ' past rows: includes-match to Transfer, Kamal Sharma and manual rows untouched; totals ignore transfers');
+  const tt = totals(d2.txns as any); console.log((tt.income === 100 && tt.expense === 100 ? 'PASS' : 'FAIL') + ' totals (manual Kamal income + Kamal Sharma expense only) income ' + tt.income + ' expense ' + tt.expense);
+  setOwnNames([]);
 }
