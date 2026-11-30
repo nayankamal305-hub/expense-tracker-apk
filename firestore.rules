@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(gid) { return signedIn() && get(/databases/$(database)/documents/groups/$(gid)).data.owner == request.auth.uid; }
+    function isMember(gid) { return signedIn() && exists(/databases/$(database)/documents/groups/$(gid)/members/$(request.auth.uid)); }
+    function myPhone(gid) { return get(/databases/$(database)/documents/groups/$(gid)/members/$(request.auth.uid)).data.phone; }
+
+    match /invites/{k} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && isOwner(request.resource.data.gid);
+      allow update: if false;
+      allow delete: if signedIn() && isOwner(resource.data.gid);
+    }
+
+    match /groups/{gid} {
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow get: if signedIn() && (resource.data.owner == request.auth.uid || isMember(gid));
+      allow list: if false;
+      allow update, delete: if signedIn() && resource.data.owner == request.auth.uid;
+
+      match /members/{u} {
+        allow get: if signedIn() && (u == request.auth.uid || isOwner(gid));
+        allow list: if isOwner(gid) || isMember(gid);
+        allow create: if signedIn() && u == request.auth.uid
+          && request.resource.data.inv.split('_')[0] == request.resource.data.phone
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.inv)).data.gid == gid;
+        allow update: if false;
+        allow delete: if signedIn() && (u == request.auth.uid || isOwner(gid));
+      }
+
+      match /splits/{s} {
+        allow read: if isOwner(gid) || isMember(gid);
+        allow create: if (isOwner(gid) && request.resource.data.payer == 'owner')
+                      || (isMember(gid) && request.resource.data.payer == myPhone(gid));
+        allow update, delete: if (isOwner(gid) && resource.data.payer == 'owner')
+                      || (isMember(gid) && resource.data.payer == myPhone(gid))
+                      || isOwner(gid);
+      }
+
+      match /payments/{p} {
+        allow read: if isOwner(gid) || isMember(gid);
+        allow create: if isOwner(gid) || isMember(gid);
+        allow delete: if isOwner(gid);
+        allow update: if false;
+      }
+    }
+
+    function fam(fid) { return get(/databases/$(database)/documents/families/$(fid)).data; }
+    function fMember(fid) { return signedIn() && exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid)); }
+    function fAdmin(fid) { return signedIn() && fam(fid).admin == request.auth.uid; }
+    function fMe(fid) { return get(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid)).data; }
+
+    match /famcodes/{c} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && !exists(/databases/$(database)/documents/famcodes/$(c))
+        && get(/databases/$(database)/documents/families/$(request.resource.data.fid)).data.admin == request.auth.uid;
+      allow update: if false;
+      allow delete: if signedIn() && get(/databases/$(database)/documents/families/$(resource.data.fid)).data.admin == request.auth.uid;
+    }
+
+    match /families/{fid} {
+      allow create: if signedIn() && request.resource.data.admin == request.auth.uid;
+      allow get: if signedIn() && (resource.data.admin == request.auth.uid || fMember(fid));
+      allow list: if false;
+      allow update, delete: if signedIn() && resource.data.admin == request.auth.uid;
+
+      match /members/{u} {
+        allow get: if signedIn() && (u == request.auth.uid || fMember(fid));
+        allow list: if fMember(fid);
+        allow create: if signedIn() && u == request.auth.uid && (
+            (request.resource.data.role == 'admin' && fam(fid).admin == request.auth.uid)
+            || (request.resource.data.role == 'member' && request.resource.data.canAdd == true
+                && get(/databases/$(database)/documents/famcodes/$(request.resource.data.code)).data.fid == fid));
+        allow update: if fAdmin(fid);
+        allow delete: if signedIn() && (u == request.auth.uid || fAdmin(fid));
+      }
+
+      match /tx/{t} {
+        allow read: if fMember(fid);
+        allow create: if fMember(fid) && request.resource.data.by == request.auth.uid && fMe(fid).canAdd == true;
+        allow update, delete: if fMember(fid) && (resource.data.by == request.auth.uid || fAdmin(fid));
+      }
+    }
+
+  }
+}
