@@ -63,7 +63,7 @@ export function emptyDB(): DB {
 
 import { formatMoney } from './currency';
 import { reparseSaved } from './parse';
-import { acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
+import { WEAK_NAME, acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
 import { setCurrency, getCurrency } from './currency';
 import { setTheme, getTheme } from './theme';
 import { getSettings, setSettings } from './settings';
@@ -427,7 +427,7 @@ export function timeOf(ts: number): string {
 /** Category memory: remember merchant -> category so it is applied from now on. */
 export function learnRule(db: DB, merchant: string, category: string): DB {
   const m = merchant.trim();
-  if (!m || m.length < 2) return db;
+  if (!m || m.length < 2 || WEAK_NAME.test(m)) return db; // a shared title like "Cash" or "Bank debit" must never become a rule for every item containing it
   const i = db.rules.findIndex((r) => r.merchant.toLowerCase() === m.toLowerCase());
   if (i >= 0) {
     if (db.rules[i].category === category) return db;

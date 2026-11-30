@@ -711,6 +711,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
     { label: '🧾 Receipts', sub: 'All receipt photos: search, filter, zoom, share', screen: 'receipts' },
     { label: '🏠 Family & function groups', sub: 'Shared home budget and function budgets with family', screen: 'family' },
+    { label: '🛠️ Repair income names', sub: 'Fix incomes that all got the same name or category: preview, then fix', screen: 'repair' },
     { label: '🤝 Ledger & interest', sub: 'Money lent or borrowed: monthly interest, payments, settle', screen: 'ledger' },
     { label: '💳 Accounts & cards', sub: 'Found automatically from SMS and email: spent, received, top payees', screen: 'accounts' },
     { label: '💱 Currency & converter', sub: 'App currency, live rates: USD ⇄ INR, EUR, CNY…', screen: 'currency' },
@@ -736,7 +737,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.34 (build 47). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.35 (build 48). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

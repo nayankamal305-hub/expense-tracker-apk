@@ -8,6 +8,9 @@ import { summarize, assignAccounts } from '../src/accounts';
 import { filterTxns, toRows, totals, buildCSV, buildPDF, buildXLSX, buildJSON } from '../src/exportCore';
 import { setSettings } from '../src/settings';
 import { computeLoan, addMonths, buildLoanMessage, loansWithDue, upcomingDue, splitPayment, addPayment, settleLoan, summarizeLoans, postInterest, unpostInterest } from '../src/ledger';
+import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe';
+import { findIncomeFixes, applyIncomeFixes } from '../src/repairLogic';
+import { learnRule } from '../src/store';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -234,6 +237,47 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('paise shown: lakh', formatMoney(1234567.89, 'INR'), '₹12,34,567.89');
   setSettings({ decimals: false });
   eq('paise off: rounds', formatMoney(1234.5, 'INR'), '₹1,235');
+}
+
+// --- income naming: one edit must never spread to other payers (synthetic messages, no real data)
+{
+  const M = {
+    a: 'Rs 50.00 credited to A/c XX1234 on 30-11-26 by UPI Ref 633012345678 from PRATHAM KUMAR. Avl Bal Rs 1000',
+    b: 'Rs 89.00 credited to A/c XX1234 on 30-Nov-26. Info: UPI-633012345679-RAHUL SHARMA-rahul@okaxis. Avl bal Rs 500',
+    c: 'Rs 25 received from Priya Singh via PhonePe. UPI Ref 633012345680',
+    d: 'Rs 51.00 credited to A/c XX1234 on 01-12-26 by UPI Ref 633012345681 from PRATHAM KUMAR. Avl Bal Rs 900',
+    e: 'Refund of Rs 109 for your Myntra order has been credited to your account XX1234. Ref 633012345682',
+    f: 'Salary credited Rs 25000 to A/c XX1234 on 30-11-26',
+    g: 'Rs.39 Cr to A/c XX1234 on 30-11-26. Bank credit.',
+  } as Record<string, string>;
+  const mk = (k: string, merchant: string, category: string): any => ({ id: k, kind: 'income', amount: 1, merchant, category, date: '2026-11-30', orig: M[k], source: 'sms', createdAt: 1 });
+  eq('parse: payer after UPI Ref', parseBankSMS(M.a)!.merchant, 'Pratham Kumar');
+  eq('parse: refund text -> Refund category', parseBankSMS(M.e)!.category, 'Refund');
+    eq('parse: salary text', [parseBankSMS(M.f)!.merchant, parseBankSMS(M.f)!.category], ['Salary', 'Salary']);
+  eq('parse: person credit is not Refund', parseBankSMS(M.c)!.category, 'Other Income');
+  eq('parse: no name stays Bank credit', parseBankSMS(M.g)!.merchant, 'Bank credit');
+  // the broken state: every income called "Cash" with category Refund
+  const bad: any = { ...emptyDB(), txns: Object.keys(M).map((k) => mk(k, 'Cash', 'Refund')) };
+  const r1 = applyPayeeRename(bad, 'a', 'Cash', 'Pratham');
+  eq('rename Pratham income: only the same payer follows', r1.db.txns.filter((x: any) => x.merchant === 'Pratham').map((x: any) => x.id), ['d']);
+  t('rename: other payers untouched', ['b', 'c', 'e', 'f', 'g'].every((k) => r1.db.txns.find((x: any) => x.id === k)!.merchant === 'Cash'));
+  eq('rename: no rule for weak or new name saved', Object.keys(r1.db.nameRules || {}), ['prathamkumar']);
+  const r2 = applyPayeeCategory(bad, 'c', 'Priya Singh', 'income', 'Business', learnRule);
+  eq('category on one payer: only that payer', r2.db.txns.filter((x: any) => x.category === 'Business').map((x: any) => x.id), ['c']);
+  eq('no income rule learned', r2.db.rules.length, 0);
+  const r3 = applyPayeeRename({ ...bad, txns: [mk('x', 'Cash', 'Refund')].map((x) => ({ ...x, orig: undefined })).concat(bad.txns) }, 'x', 'Cash', 'Mom');
+  t('manual-like income (no message): changes only itself', r3.others === 0);
+  eq('future income from a renamed payer', nameForItem(r1.db.nameRules, { merchant: 'Bank credit', orig: M.d, kind: 'income' }), 'Pratham');
+  eq('future income from another payer', nameForItem(r1.db.nameRules, { merchant: 'Bank credit', orig: M.b, kind: 'income' }), null);
+  // repair
+  const fixes = findIncomeFixes(bad);
+  eq('repair finds the 7 wrong rows', fixes.length, 7);
+  const fixed = applyIncomeFixes(bad, fixes);
+  eq('repair restores names', fixed.txns.map((x: any) => x.merchant), ['Pratham Kumar', 'Rahul Sharma', 'Priya Singh', 'Pratham Kumar', 'Refund', 'Salary', 'Bank credit']);
+  eq('repair restores categories', fixed.txns.map((x: any) => x.category), ['Other Income', 'Other Income', 'Other Income', 'Other Income', 'Refund', 'Salary', 'Other Income']);
+  eq('repair on a clean list finds nothing', findIncomeFixes(fixed).length, 0);
+  // expenses: a shared name like "Cash" is not learned as a rule
+  eq('learnRule ignores "Cash"', learnRule(emptyDB(), 'Cash', 'Food & Dining').rules.length, 0);
 }
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

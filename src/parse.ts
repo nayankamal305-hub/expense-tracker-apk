@@ -36,7 +36,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
   const kind = detectKind(text);
   const isCredit = kind === 'income';
-  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? 'Bank credit' : 'Bank debit');
+  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text) : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
   let date = todayStr();
@@ -53,7 +53,25 @@ export function parseBankSMS(body: string): ParsedTxn | null {
     }
   }
 
-  return { kind, amount, merchant: merchant.slice(0, 60), category: guessCategory(merchant, kind), date, raw: text };
+  return { kind, amount, merchant: merchant.slice(0, 60), category: kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
+}
+
+
+/** Name for a credit that names nobody: say what the message says (salary, refund, interest), else "Bank credit". */
+export function creditLabel(text: string): string {
+  if (/\b(?:salary|payroll)\b/i.test(text)) return 'Salary';
+  if (/\b(?:refund(?:ed)?|reversal|reversed)\b/i.test(text)) { const b = text.match(/\b(?:for|of)\s+(?:your\s+)?([A-Za-z][A-Za-z0-9&' ]{1,24}?)\s+(?:order|purchase|transaction|booking)\b/i); const n = b ? cleanName(b[1]) : ''; return n && !NOISE.test(n.split(' ')[0]) ? titleCase(n) + ' refund' : 'Refund'; }
+  if (/\bcashback\b/i.test(text)) return 'Cashback';
+  if (/\bcash\s+deposit/i.test(text)) return 'Cash deposit';
+  if (/\b(?:interest|int\.?\s*(?:pd|cr|credit))\b/i.test(text) && !/\bupi\b/i.test(text)) return 'Bank interest';
+  return 'Bank credit';
+}
+/** Income category from what the message says. "Refund" only when the text says refund / reversal / cashback; never from a person's name. */
+export function incomeCategory(text: string, merchant: string): string {
+  if (/\b(?:salary|payroll)\b/i.test(text) || /^salary$/i.test(merchant)) return 'Salary';
+  if (/\b(?:refund(?:ed)?|reversal|reversed|cashback)\b/i.test(text)) return 'Refund';
+  if (/^bank interest$/i.test(merchant)) return 'Interest';
+  return guessCategory(merchant, 'income');
 }
 
 /** Money direction: the EARLIEST direction cue in the message wins (the first sentence of every bank alert states it). */
@@ -78,7 +96,7 @@ function titleCase(x: string): string {
 function cleanName(x: string): string {
   let n = x.split(/\.(?:\s|$)/)[0];
   n = n.replace(/\b\d{6,}\b/g, ' ').replace(/@\S*/g, ' ').replace(/[^A-Za-z0-9 .&'-]/g, ' ').replace(/\s+/g, ' ').trim();
-  n = n.replace(/^(vpa|upi|p2m|p2a|to|mr|mrs|ms)\s+/i, '').replace(/\s+(on|dated?|ref|refno|upi|txn|a\/c|bal|avl|available|via|using|if|is|has|was|to|for|your|the|from|with|dr|cr|rrn|utr|id|number|no|mob|not|amount|credited|debited|thank|call|info|will|ending|xx\w*)\b.*$/i, '').replace(/[ .]+$/, '').trim();
+  n = n.replace(/^(vpa|upi|p2m|p2a|to|mr|mrs|ms)\s+/i, '').replace(/\s+(on|dated?|successfully|successful|completed|processed|ref|refno|upi|txn|a\/c|bal|avl|available|via|using|if|is|has|was|to|for|your|the|from|with|dr|cr|rrn|utr|id|number|no|mob|not|amount|credited|debited|thank|call|info|will|ending|xx\w*)\b.*$/i, '').replace(/[ .]+$/, '').trim();
   return n;
 }
 function vpaName(vpa: string): string {
@@ -120,8 +138,8 @@ export function extractMerchant(text: string, credit: boolean): string {
   m = t.match(/\b(?:trf|transfer(?:red)?|paid|sent|payment)\s+(?:to|at)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
   if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
   if (credit) {
-    m = t.match(/\b(?:from|by)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
-    if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+    const fb = /\b(?:from|by)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/gi; let fm: RegExpExecArray | null;
+    while ((fm = fb.exec(t))) { fb.lastIndex = fm.index + 1; const n = cleanName(fm[1]); if (ok(n) && !/^(?:cash|atm|cheque|clearing|neft|imps|rtgs|upi)\b/i.test(n)) return titleCase(n); }
   }
   // card spend: "at MERCHANT on", "towards MERCHANT", "Info: MERCHANT"
   m = t.match(/\b(?:at|towards|info:?)\s+([A-Za-z0-9][A-Za-z0-9 .&'_*-]{1,40})/i);

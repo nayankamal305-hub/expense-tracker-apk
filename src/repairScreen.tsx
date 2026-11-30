@@ -1,0 +1,31 @@
+import { useMemo, useState } from 'react';
+import { DB } from './types';
+import { fmtINR } from './store';
+import { findIncomeFixes, applyIncomeFixes } from './repairLogic';
+
+export function RepairScreen({ db, update, back }: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void }) {
+  const fixes = useMemo(() => findIncomeFixes(db), []);
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [done, setDone] = useState('');
+  const chosen = fixes.filter((f) => !off.has(f.id));
+  return (
+    <div className="screen">
+      <button className="back-btn" onClick={back}>‹ Back</button>
+      <div className="greet">Repair income names</div>
+      <div className="sub">Incomes whose name or category does not match their own SMS / email. Check the list, untick what is fine, then fix. Nothing changes until you tap Fix.</div>
+      {fixes.length === 0 && <div className="empty">Nothing to repair. All income names match their messages.</div>}
+      {fixes.map((f) => (
+        <label key={f.id} className="card" style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={!off.has(f.id)} onChange={() => setOff((s) => { const n = new Set(s); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; })} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b>{fmtINR(f.amount)}</b> · {f.date}
+            <div className="sub">{f.from} ({f.fromCat}) → <b>{f.to}</b> ({f.toCat})</div>
+            <div className="sub">{f.why}</div>
+          </span>
+        </label>
+      ))}
+      {fixes.length > 0 && !done && <button className="btn-primary" disabled={!chosen.length} onClick={() => { update((d) => applyIncomeFixes(d, chosen)); setDone(`Fixed ${chosen.length} income${chosen.length === 1 ? '' : 's'}.`); }}>Fix {chosen.length}</button>}
+      {done && <div className="notice">{done}</div>}
+    </div>
+  );
+}

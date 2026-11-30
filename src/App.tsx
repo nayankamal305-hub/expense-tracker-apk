@@ -4,6 +4,7 @@ import { CurrencyScreen } from './currencyScreen';
 import { AutoAccountsScreen } from './accountsScreen';
 import { LedgerScreen } from './ledgerScreen';
 import { FamilyScreen } from './familyScreen';
+import { RepairScreen } from './repairScreen';
 import { syncShared, flushOutbox } from './familyApi';
 import { scheduleLoanReminders, registerLoanTap } from './loanRemind';
 import { ReceiptsScreen, pickReceipt, Thumb, ReceiptViewer } from './receiptsScreen';
@@ -327,6 +328,7 @@ export default function App() {
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
       {screen === 'receipts' && <ReceiptsScreen db={db} update={update} back={() => setScreen(null)} openTxn={(t) => { setScreen(null); setDetail(t); }} />}
+      {screen === 'repair' && <RepairScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'family' && <FamilyScreen db={db} back={() => setScreen(null)} />}
       {screen === 'ledger' && <LedgerScreen db={db} update={update} showDue={dueFocus} back={() => { setScreen(null); setDueFocus(false); }} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
