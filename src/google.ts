@@ -1,5 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
-import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender } from './parse';
+import { parseBankSMS, toReviewItem, notTxnReason, trustedMailSender, BANK_DOMAINS } from './parse';
 import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
 import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText } from './store';
@@ -71,6 +71,12 @@ export async function noteMailStatus(row: MailStatusRow, note?: string): Promise
 }
 
 /** Gmail search that finds bank / card alerts from ANY sender (the sender list alone missed e.g. Slice, whose subject has no "debited"). */
+/** Bank / card / UPI sender addresses, whatever tab (Primary, Updates, Promotions, Social) the mail lands in. */
+export function gmailSenderQuery(senders: string[], sinceSec: number): string {
+  const dom = [...new Set([...BANK_DOMAINS, ...senders.map((x) => x.toLowerCase().replace(/^.*@/, '').trim()).filter(Boolean)])];
+  return `from:(${dom.join(' OR ')}) after:${sinceSec}`;
+}
+const doneIds = new Set<string>();
 export function gmailQuery(senders: string[], sinceSec: number): string {
   const from = senders.map((s) => `from:${s} OR `).join('');
   return `(${from}subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR "credit card" OR "card alert") OR debited OR credited OR spent OR RRN OR UTR OR "Rs." OR INR OR ₹) after:${sinceSec}`;
@@ -114,7 +120,10 @@ export async function logoutGoogle(): Promise<void> {
 }
 
 async function api(token: string, url: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers || {}) } });
+  const ac = new AbortController();
+  const tm = setTimeout(() => ac.abort(), 25000); // a hung request must never block the 60 s poll
+  let res: Response;
+  try { res = await fetch(url, { ...init, signal: ac.signal, headers: { Authorization: `Bearer ${token}`, ...(init?.headers || {}) } }); } finally { clearTimeout(tm); }
   if (res.status === 401) throw new Error('TOKEN_EXPIRED');
   if (!res.ok) throw new Error(`Google API ${res.status}: ${(await res.text()).slice(0, 160)}`);
   return res.json();
@@ -180,18 +189,22 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
   try {
     try { as = (await api(token, 'https://gmail.googleapis.com/gmail/v1/users/me/profile')).emailAddress || ''; } catch (e: any) { if (String(e?.message) === 'TOKEN_EXPIRED') throw e; as = 'no Gmail access: ' + String(e?.message || e).slice(0, 90); }
     const ids: string[] = [];
-    let page = '';
-    for (let pg = 0; pg < (days ? 4 : 1); pg++) {
-      const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 200 : 100}${page ? '&pageToken=' + page : ''}`);
-      for (const m of list.messages || []) ids.push(m.id);
-      page = list.nextPageToken || '';
-      if (!page) break;
+    for (const qq of [gmailSenderQuery(db.emailSenders, Math.floor(sinceMs / 1000)), q]) {
+      let page = '';
+      for (let pg = 0; pg < (days ? 4 : 1); pg++) {
+        const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(qq)}&maxResults=${days ? 200 : 100}&includeSpamTrash=false${page ? '&pageToken=' + page : ''}`);
+        for (const m of list.messages || []) if (!ids.includes(m.id)) ids.push(m.id);
+        page = list.nextPageToken || '';
+        if (!page) break;
+      }
     }
     const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
     for (const id of ids) {
+      if (!days && doneIds.has(id)) continue;
       try {
         const msg = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`);
         read++;
+        doneIds.add(id);
         const text = (await bodyOf(msg.payload, token, id)) || cleanText(msg.snippet || '');
         const subj = cleanText((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'subject')?.value || '');
         const rawFrom = String((msg.payload?.headers || []).find((h: any) => String(h.name).toLowerCase() === 'from')?.value || '');

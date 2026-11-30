@@ -143,10 +143,10 @@ export default function App() {
 
   // Gmail API sync (all signed-in accounts) every minute while open
   useEffect(() => {
-    let busy = false;
+    let busy = false, busyAt = 0;
     const run = async () => {
-      if (busy) return;
-      busy = true;
+      if (busy && Date.now() - busyAt < 150000) return; // a stuck run never blocks the next poll for more than 2.5 minutes
+      busy = true; busyAt = Date.now();
       try {
         const login = await getLoginEmail();
         const accts = [...new Set([...(login ? [login] : []), ...dbRef.current.gmailAccounts])];

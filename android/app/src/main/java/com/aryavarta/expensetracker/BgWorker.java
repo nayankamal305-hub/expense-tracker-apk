@@ -132,7 +132,7 @@ public class BgWorker extends Worker {
                 String tok = token(c, email);
                 if (tok == null) { err = "SIGN_IN_NEEDED " + email; continue; }
                 long since = sp.getLong("mailAt_" + email, System.currentTimeMillis() - 3L * 86400000L) - 3600000L;
-                String q = "(" + sb + "subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR \"credit card\" OR \"card alert\") OR debited OR credited OR spent OR RRN OR UTR) -category:promotions -category:forums after:" + (since / 1000);
+                String q = "(" + sb + "subject:(debited OR credited OR transaction OR UPI OR spent OR withdrawn OR \"credit card\" OR \"card alert\") OR debited OR credited OR spent OR RRN OR UTR) after:" + (since / 1000);
                 JSONObject list = new JSONObject(http("GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=" + URLEncoder.encode(q, "UTF-8"), tok, null, null));
                 JSONArray ms = list.optJSONArray("messages");
                 if (ms != null) for (int i = 0; i < ms.length(); i++) {

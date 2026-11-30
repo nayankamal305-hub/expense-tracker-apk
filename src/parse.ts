@@ -429,7 +429,8 @@ export function trustedNotif(source: string, title: string, body: string, extra:
   if (!/com\.google\.android\.gm|\.gm$/i.test(pkg) && source.startsWith('notif:')) return BANK_PKG.test(pkg);
   const t = `${title || ''}`;
   if (senderDomain(t)) return trustedMailSender(t, extra);
-  return BANK_NAME.test(t) || extra.some((x) => x && t.toLowerCase().includes(x.toLowerCase().split('.')[0]));
+  if (BANK_NAME.test(t) || BANK_NAME.test(body || '') || /\bxx\s?\d{3,4}\b|\bRRN\b|\bUTR\b|\bVPA\b/i.test(body || '')) return true;
+  return extra.some((x) => x && t.toLowerCase().includes(x.toLowerCase().split('.')[0]));
 }
 
 /** For emails already saved (the sender is not stored): the text must read like a bank / card / UPI alert. */
