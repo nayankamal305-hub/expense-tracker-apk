@@ -103,6 +103,7 @@ export interface ReviewItem {
 export interface CustomCategory {
   name: string;
   color: string;
+  icon?: string;
   budget?: number;
 }
 

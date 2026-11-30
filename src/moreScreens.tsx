@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { catIcon } from './cat';
 import { autoSync, askSmsPermission, smsPermission, notifAccess, SmsInbox } from './autosync';
 import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
@@ -125,7 +126,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <MailStatusCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.8 (build 21).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.9 (build 21).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -302,7 +303,7 @@ export function RulesScreen({ ctx }: { ctx: MoreCtx }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
           <input className="input" placeholder="Shop name (e.g. Swiggy)" value={merchant} onChange={(e) => setMerchant(e.target.value)} />
           <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {cats.map((c) => <option key={c} value={c}>{c}</option>)}
+            {cats.map((c) => <option key={c} value={c}>{catIcon(db, c)} {c}</option>)}
           </select>
           <button className="btn-primary" onClick={() => { if (!merchant.trim()) return; ctx.update((d) => ({ ...d, rules: [...d.rules, { id: uid(), merchant: merchant.trim(), category }] })); setMerchant(''); }}>Add rule</button>
         </div>
@@ -348,7 +349,7 @@ export function RecurringScreen({ ctx }: { ctx: MoreCtx }) {
             <button className={kind === 'income' ? 'seg-on' : ''} onClick={() => setKind('income')}>Income</button>
           </div>
           <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {cats.map((c) => <option key={c} value={c}>{c}</option>)}
+            {cats.map((c) => <option key={c} value={c}>{catIcon(db, c)} {c}</option>)}
           </select>
           <select className="input" value={freq} onChange={(e) => setFreq(e.target.value as any)}>
             <option value="monthly">Monthly</option>

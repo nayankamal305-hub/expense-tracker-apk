@@ -30,6 +30,7 @@ import {
 } from './store';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { CatIcon, catIcon, NewCategorySheet } from './cat';
 import { getProfile, setProfile, firstName, signOutLocal } from './auth';
 
 export interface Ctx {
@@ -45,7 +46,7 @@ export interface Ctx {
 
 /* ---------- shared bits ---------- */
 
-export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (label: string) => void; segments: { label: string; value: number; color: string }[]; total: number; centerLabel: string }) {
+export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (label: string) => void; segments: { label: string; value: number; color: string; icon?: string }[]; total: number; centerLabel: string }) {
   const r = 70;
   const c = 2 * Math.PI * r;
   let offset = 0;
@@ -83,7 +84,7 @@ export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (labe
         {segments.slice(0, 5).map((s) => (
           <div key={s.label} onClick={() => onPick?.(s.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '5px 0', cursor: onPick ? 'pointer' : undefined }}>
             <span style={{ color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: s.color, marginRight: 6 }} />
+              <span style={{ display: 'inline-block', width: 20, textAlign: 'center', marginRight: 5, fontSize: 14 }}>{s.icon || '•'}</span>
               {s.label}
             </span>
             <span style={{ color: 'var(--text)', fontWeight: 600 }}>{total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
@@ -98,7 +99,7 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
   const color = categoryColor(db, t.category);
   return (
     <div className="txn-row" onClick={() => onEdit(t)}>
-      <div className="txn-dot" style={{ background: color }} />
+      <CatIcon db={db} name={t.category} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
           <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.merchant}</span>
@@ -139,7 +140,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
     for (const t of thisMonth) if (t.kind === 'expense') m.set(t.category, (m.get(t.category) || 0) + t.amount);
     return [...m.entries()]
       .sort((a, b) => b[1] - a[1])
-      .map(([label, value]) => ({ label, value, color: categoryColor(db, label) }));
+      .map(([label, value]) => ({ label, value, color: categoryColor(db, label), icon: catIcon(db, label) }));
   }, [db, mk]);
 
   const dayNum = new Date().getDate();
@@ -244,7 +245,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
     }
     return [...m.entries()]
       .sort((a, b) => b[1].value - a[1].value)
-      .map(([label, v]) => ({ label, value: v.value, count: v.count, color: categoryColor(db, label) }));
+      .map(([label, v]) => ({ label, value: v.value, count: v.count, color: categoryColor(db, label), icon: catIcon(db, label) }));
   }, [tx, db]);
 
   const byShop = useMemo(() => {
@@ -430,7 +431,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
           <div className="card-title">Categories</div>
           {byCat.map((c) => (
             <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-              <span>{c.label} <span style={{ color: 'var(--muted)' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
+              <span>{c.icon} {c.label} <span style={{ color: 'var(--muted)' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
             </div>
           ))}
@@ -482,32 +483,12 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         {db.customCategories.length === 0 && <div className="sub">No custom categories yet.</div>}
         {db.customCategories.map((c: CustomCategory) => (
           <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
-            <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: c.color, marginRight: 6 }} />{c.name}{c.budget ? ` · ₹${c.budget}/mo` : ''}</span>
+            <span><CatIcon db={db} name={c.name} size={22} /> {c.name}{c.budget ? ` · ₹${c.budget}/mo` : ''}</span>
             <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, customCategories: d.customCategories.filter((x) => x.name !== c.name) }))}>✕</button>
           </div>
         ))}
-        {showCatForm ? (
-          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <input className="input" placeholder="Category name" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="color" value={newCatColor} onChange={(e) => setNewCatColor(e.target.value)} style={{ width: 40, height: 36, padding: 0, border: 'none', background: 'none' }} />
-              <input className="input" style={{ flex: 1 }} placeholder="Monthly budget ₹ (optional)" inputMode="numeric" value={newCatBudget} onChange={(e) => setNewCatBudget(e.target.value)} />
-            </div>
-            <button
-              className="btn-primary"
-              onClick={() => {
-                if (!newCatName.trim()) return;
-                const budget = parseFloat(newCatBudget.replace(/[₹,\s]/g, ''));
-                ctx.update((d) => ({ ...d, customCategories: [...d.customCategories, { name: newCatName.trim(), color: newCatColor, budget: isNaN(budget) ? undefined : budget }] }));
-                setNewCatName(''); setNewCatBudget(''); setShowCatForm(false);
-              }}
-            >
-              Add category
-            </button>
-          </div>
-        ) : (
-          <button className="btn-small" style={{ marginTop: 8 }} onClick={() => setShowCatForm(true)}>+ Add custom category</button>
-        )}
+        <button className="btn-small" style={{ marginTop: 8 }} onClick={() => setShowCatForm(true)}>+ Add custom category</button>
+        {showCatForm && <NewCategorySheet db={db} update={ctx.update} close={() => setShowCatForm(false)} onCreated={() => {}} />}
       </div>
     </div>
   );
@@ -724,7 +705,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.8 (build 21). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.9 (build 22). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
@@ -768,7 +749,7 @@ function CategorySheet({ db, label, thisMonth, prevMonth, close, onEdit, onDelet
   return (
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-title"><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: 4, background: color, marginRight: 8 }} />{label}</div>
+        <div className="sheet-title"><CatIcon db={db} name={label} size={30} /> {label}</div>
         <div className="sub">This month · {list.length} transaction{list.length === 1 ? '' : 's'} · {all > 0 ? Math.round((total / all) * 100) : 0}% of all spending</div>
         <div style={{ fontSize: 28, fontWeight: 800, margin: '6px 0' }}>{fmtINR(total)}</div>
         {prev > 0 ? <div className="delta">{total >= prev ? '▲' : '▼'} {Math.abs(Math.round(((total - prev) / prev) * 100))}% vs last month ({fmtINR(prev)})</div> : <div className="sub">Nothing in this category last month.</div>}

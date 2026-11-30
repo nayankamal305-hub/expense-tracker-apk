@@ -4,6 +4,7 @@ import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
 import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf } from './store';
 import { shortDesc } from './parse';
+import { CatIcon, NewCategorySheet } from './cat';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields, mergeBackup } from './dedupe';
@@ -29,10 +30,11 @@ export function handleBack(): boolean {
 }
 
 /* ---------- Transaction detail with the original SMS / email ---------- */
-export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat }: { setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[]) => void; applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
+export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat, update }: { update?: (fn: (d: DB) => DB) => void; setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[]) => void; applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
   useBack(true, close);
   const [pick, setPick] = useState(false);
   const [cat, setCatState] = useState(t.category);
+  const [newCat, setNewCat] = useState(false);
   const [full, setFull] = useState(false);
   const from = t.origFrom || (t.source === 'sms' ? 'SMS' : t.source === 'email' ? 'Email' : t.source === 'import' ? 'Imported' : t.source === 'recurring' ? 'Recurring' : 'Added by you');
   return (
@@ -41,7 +43,7 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat 
         <div className="sheet-title">{t.merchant}</div>
         <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
         <div className="sub" style={{ marginTop: 6 }}>
-          <span className="dotc" style={{ background: categoryColor(db, cat) }} /> {cat}
+          <CatIcon db={db} name={cat} size={22} /> {cat}
         </div>
         {setCat && (
           <div className="card">
@@ -49,10 +51,12 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
               {(t.kind === 'income' ? INCOME_CATEGORIES.map((n) => ({ name: n, color: '#86e8b8' })) : allCategories(db)).map((c) => (
                 <button key={c.name} className={cat === c.name ? 'chip seg-on' : 'chip'} style={cat === c.name ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => { setCatState(c.name); setCat(t, c.name); }}>
-                  <span className="dotc" style={{ background: c.color }} /> {c.name}
+                  <CatIcon db={db} name={c.name} size={20} /> {c.name}
                 </button>
               ))}
+              {update && <button className="chip" onClick={() => setNewCat(true)}>➕ New</button>}
             </div>
+            {newCat && update && <NewCategorySheet db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => { setCatState(n); setCat(t, n); }} />}
           </div>
         )}
         {!(t.splits && t.splits.length) && t.kind === 'expense' && applyGroup && (

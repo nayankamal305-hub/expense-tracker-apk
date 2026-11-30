@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { catIcon, NewCategorySheet } from './cat';
 import { DB, Txn, SplitShare, SplitGroup } from './types';
 import {
   loadDB,
@@ -295,7 +296,7 @@ export default function App() {
         </div>
       )}
 
-      {detail && <TxnDetail t={detail} db={db} setCat={(t, cat) => changePayeeCat(t.id, t.merchant, t.kind, cat)} applyGroup={doSplit} applyPeople={(t, c) => {
+      {detail && <TxnDetail t={detail} db={db} update={update} setCat={(t, cat) => changePayeeCat(t.id, t.merchant, t.kind, cat)} applyGroup={doSplit} applyPeople={(t, c) => {
         const g: SplitGroup = { id: uid(), name: c.map((x) => x.name.split(' ')[0]).slice(0, 3).join(', '), members: c.slice(0, 9) };
         update((d) => ({ ...d, groups: [...d.groups, g] }));
         doSplit(t, g);
@@ -323,6 +324,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   useBack(true, close);
   const [repeat, setRepeat] = useState<'none' | 'monthly' | 'weekly' | 'yearly'>('none');
   const [msg, setMsg] = useState('');
+  const [newCat, setNewCat] = useState(false);
 
   const cats = useMemo(() => {
     const base = kind === 'income'
@@ -413,9 +415,11 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
         </div>
         <input className="input big-amount" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
         <input className="input" placeholder="Shop / merchant (e.g. Swiggy)" value={merchant} onChange={(e) => setMerchant(e.target.value)} />
-        <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-          {cats.map((c) => <option key={c} value={c}>{c}</option>)}
+        <select className="input" value={category} onChange={(e) => { if (e.target.value === '__new') setNewCat(true); else setCategory(e.target.value); }}>
+          {cats.map((c) => <option key={c} value={c}>{catIcon(db, c)} {c}</option>)}
+          <option value="__new">➕ New category…</option>
         </select>
+        {newCat && <NewCategorySheet db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => setCategory(n)} />}
         <div className="sub" style={{ margin: '-4px 0 8px' }}>Remembered: {merchant.trim() || 'this shop'} will always go under {category} from now on.</div>
         <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         <div style={{ display: 'flex', gap: 6 }}>
@@ -453,6 +457,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
 function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: DB) => DB) => void; close: () => void; onCat: (id: string, merchant: string, kind: string, cat: string) => void }) {
   useBack(true, close);
   const [cats, setCats] = useState<Record<string, string>>({});
+  const [newCatFor, setNewCatFor] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
 
   function confirmOne(id: string) {
@@ -513,6 +518,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
           <div className="empty">Review queue is empty.</div>
         ) : (
           <>
+            {newCatFor && <NewCategorySheet db={db} update={update} close={() => setNewCatFor(null)} onCreated={(n) => { const r = db.review.find((x) => x.id === newCatFor); if (r) { setCats((c) => { const m = { ...c, [r.id]: n }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) m[o.id] = n; return m; }); onCat(r.id, r.merchant, r.kind, n); } }} />}
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
               {[...db.review].sort(cmpReviewNewest).slice(0, 60).map((r) => (
@@ -524,10 +530,11 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => { setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
+                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => { if (e.target.value === '__new') { setNewCatFor(r.id); return; } setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
                       {['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c} value={c}>{catIcon(db, c)} {c}</option>
                       ))}
+                      <option value="__new">➕ New category…</option>
                     </select>
                     <button className="btn-small" onClick={() => confirmOne(r.id)}>✓ Confirm</button>
                     <button className="icon-btn" onClick={() => update((d) => ({ ...d, review: d.review.filter((x) => x.id !== r.id) }))}>✕</button>
