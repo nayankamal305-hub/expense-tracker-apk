@@ -7,7 +7,7 @@ import { DB, Txn } from './types';
 import { fmtINR, saveDB, todayStr, uid, timeOf } from './store';
 import { applyUpgrades } from './google';
 import { MailStatusCard } from './extra';
-import { isDup, mergeBackup } from './dedupe';
+import { isDup, mergeBackup, acceptAllDetected } from './dedupe';
 import { parseBankSMS, toReviewItem, looksLikeBankSMS, parseCSVFile, parseExcelFile, parsePDFText } from './parse';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -129,7 +129,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <IgnoredCard db={db} update={ctx.update} />
       <div className="card">
         <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.18 (build 31).</div>
+        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.18 (build 32).</div>
         <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
         {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
@@ -511,6 +511,7 @@ function IgnoredCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
       <div className="sub">Emails that are not real payments (offers, OTPs, statements, reminders, failed or pending) are kept here, not imported. Nothing is deleted: tap Restore to bring one back.</div>
       <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
         <button className="btn-small" onClick={scan}>Clean up now</button>
+        {list.length > 0 && <button className="btn-small" onClick={() => { if (confirm(`Add all ${list.length} ignored items to your transactions? This includes offers and reminders the filter rejected.`)) update((d) => acceptAllDetected(d as any, () => false, true).next as any); }}>Add all to transactions</button>}
         {list.length > 0 && <button className="btn-small" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} list</button>}
       </div>
       {open && list.map((x) => (

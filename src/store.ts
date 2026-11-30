@@ -63,7 +63,7 @@ export function emptyDB(): DB {
 
 import { formatMoney } from './currency';
 import { reparseSaved } from './parse';
-import { dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
+import { acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
 import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';
 export function loadDB(): DB {
   try {
@@ -141,6 +141,14 @@ export function loadDB(): DB {
       out.review = out.review.filter((t: any) => !ids.has(t.id));
       out.ignored = ign;
       localStorage.setItem('ignore_v1911', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
+    if (!localStorage.getItem('acceptall_v1919')) {
+      // one-time: everything detected before (pending + ignored that passes the better filter) goes into the transaction list
+      const r = acceptAllDetected(out as any, (t: any) => !!badEmailReason(t.orig || '', t.origFrom || ''));
+      out.txns = r.next.txns; out.review = r.next.review; out.ignored = r.next.ignored; out.seen = r.next.seen;
+      out.lastSyncResult = `One-time restore: ${r.added} earlier transaction(s) added`;
+      localStorage.setItem('acceptall_v1919', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
     if (!localStorage.getItem('seen_v195')) {

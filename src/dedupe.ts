@@ -233,3 +233,16 @@ export function mergeBackup<D extends { txns: any[]; review: any[]; seen?: strin
   const review = dedupeList([...rv.values()]).items.filter((x) => !txns.some((t) => isDup(t, x)));
   return { ...back, txns, review, seen: markSeen(seen, review), gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])] };
 }
+
+/** One-time accept: every pending (review) and every ignored item that passes the current filter goes into the transaction list; `everything` also takes the ones the filter still rejects. Duplicates are never added. */
+export function acceptAllDetected<D extends { txns: any[]; review: any[]; ignored?: any[]; seen?: string[] }>(d: D, isBad: (t: any) => boolean, everything = false): { next: D; added: number; left: number } {
+  const take: any[] = [...d.review];
+  const keep: any[] = [];
+  for (const x of d.ignored || []) {
+    if (everything || !x.item?.orig || !isBad(x.item)) take.push(x.item); else keep.push(x);
+  }
+  const fresh = take.filter((r) => !r.duplicate && !d.txns.some((t) => t.id === r.id || isDup(t, r))).map((r) => { const { duplicate, ...rest } = r; return { ...rest, createdAt: rest.createdAt || Date.now() }; });
+  const merged = dedupeList([...fresh, ...d.txns]).items;
+  const added = merged.length - d.txns.length;
+  return { next: { ...d, txns: merged, review: [], ignored: keep, seen: markSeen(d.seen, merged) }, added: Math.max(0, added), left: keep.length };
+}

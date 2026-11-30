@@ -389,17 +389,26 @@ export function notTxnReason(text: string): string | null {
   const head = t.slice(0, 400);
   const AMT = '(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d{1,2})?';
   const VERB = '(?:debited|credited|spent|paid|received|withdrawn|deposited|deducted|transferred|refunded|sent|purchased)';
-  const strong = new RegExp(`${AMT}[^.]{0,70}\\b${VERB}\\b|\\b${VERB}\\b[^.]{0,70}${AMT}|\\b(?:debited|credited)\\b[^.]{0,40}\\b(?:by|with|for)\\s+[\\d,]+(?:\\.\\d{1,2})?`, 'i').test(t);
+  const strong = new RegExp(`\\btxn\\b[^.]{0,25}${AMT}[^.]{0,40}\\bdone\\b|${AMT}[^.]{0,70}\\b${VERB}\\b|\\b${VERB}\\b[^.]{0,70}${AMT}|\\b(?:debited|credited)\\b[^.]{0,40}\\b(?:by|with|for)\\s+[\\d,]+(?:\\.\\d{1,2})?`, 'i').test(t);
   if (!strong) return 'no completed debit/credit with an amount';
   const om = t.search(/\b(?:otp|one[- ]?time (?:password|pin)|verification code)\b/i);
   const v0 = t.search(new RegExp(`\\b${VERB}\\b`, 'i'));
   if (om >= 0 && (v0 < 0 || om < v0)) return 'OTP / security code';
-  if (/\b(?:failed|declined|unsuccessful|unable to (?:process|complete)|could not be (?:processed|completed)|not (?:successful|completed)|rejected|cancell?ed|insufficient (?:funds|balance))\b/i.test(head)) return 'failed or declined';
-  if (/\b(?:pending|processing|in progress|initiated|awaiting|will be (?:debited|credited|deducted|charged|processed)|scheduled|upcoming|auto-?pay (?:set|will)|to be debited)\b/i.test(head)) return 'pending or scheduled';
-  if (/\b(?:payment due|amount due|due (?:on|by|date)|min(?:imum)? (?:amount )?due|total due|bill (?:generated|is ready|due)|pay (?:now|before|by)|reminder|overdue|statement (?:for|of|is)|e-?statement|account statement|credit card statement|requested? (?:money|payment)|payment request|collect request|requests? you)\b/i.test(head)) return 'statement, bill or reminder';
+  const vm = t.search(new RegExp(`\\b${VERB}\\b`, 'i'));
+  // account evidence: card / account / UPI identifiers next to the amount (rule of thumb: amount + account details + completed verb = real)
+  const ev = /\b(?:a\/c|acct?\.?|account|card|xx+\s?\d{3,4}|x{2,}\d{3,4}|\*{2,}\d{3,4}|ending(?: with| in)? \d{3,4}|vpa|upi(?:\s*(?:ref|id|txn|transaction))?|rrn|utr|imps|neft|rtgs|ref(?:erence)?\.?\s*(?:no\.?|number|#|:)?\s*\d{5,}|txn\s*(?:id|no)|transaction (?:id|no))\b/i.test(t);
+  const before = (re: RegExp) => { const i = head.search(re); return i >= 0 && vm >= 0 && i < vm; };
+  // hard exclusions: never a completed transaction, whatever else the text says
+  if (/\b(?:failed|declined|unsuccessful|unable to (?:process|complete)|could not be (?:processed|completed)|not (?:successful|completed)|rejected|cancell?ed|insufficient (?:funds|balance)|reversed? failed)\b/i.test(head)) return 'failed or declined';
+  if (/\b(?:will be (?:debited|credited|deducted|charged|processed)|scheduled|upcoming|auto-?pay (?:set|will)|to be debited)\b/i.test(head)) return 'pending or scheduled';
+  if (/\b(?:payment due|amount due|due (?:on|by|date)|min(?:imum)? (?:amount )?due|total (?:amount )?due|bill (?:generated|is ready|due)|pay (?:now|before|by)|overdue|requested? (?:money|payment)|payment request|collect request|requests? you)\b/i.test(head) && (!ev || before(/\b(?:payment due|amount due|due (?:on|by|date)|min(?:imum)? (?:amount )?due|total (?:amount )?due|bill (?:generated|is ready|due)|pay (?:now|before|by)|overdue|requested? (?:money|payment)|payment request|collect request|requests? you)\b/i))) return 'bill due or payment request';
+  // soft exclusions: only when they come BEFORE the money movement, or there is no account evidence
+  if ((before(/\b(?:pending|processing|in progress|initiated|awaiting)\b/i)) || (!ev && /\b(?:pending|processing|in progress|initiated|awaiting)\b/i.test(head))) return 'pending or scheduled';
+  if (before(/\b(?:reminder|statement|e-?statement|account statement)\b/i) || (!ev && /\b(?:reminder|statement|e-?statement)\b/i.test(head))) return 'statement or reminder';
   const pm = head.search(/\b(?:offer|offers|win|coupon|voucher|discount|% off|flat \d+|sale|hurry|apply now|pre-?approved|limited (?:time|period)|exclusive|reward points? (?:expire|offer)|earn up to|get up to|cashback up to|upto|save up to|congratulations|lucky|deal)\b/i);
-  const vm = head.search(new RegExp(`\\b${VERB}\\b`, 'i'));
-  if (pm >= 0 && (vm < 0 || pm < vm)) return 'promo or offer';
+  if (pm >= 0 && ((vm < 0 && !ev) || (vm >= 0 && pm < vm)) && !(ev && /\b(?:debited|credited|spent|paid|withdrawn)\b[^.]{0,20}\b(?:rs\.?|inr|₹)/i.test(head.slice(0, pm + 1)))) return 'promo or offer';
+  if (!ev && /\b(?:use code|promo code|coupon code|t&c apply|terms (?:and conditions )?apply)\b/i.test(t)) return 'promo or offer';
+  if (!ev && /\bbalance\b/i.test(head) && !/\b(?:debited|credited|spent|paid|received|withdrawn|deducted|sent)\b/i.test(head)) return 'balance only';
   return null;
 }
 
