@@ -79,6 +79,13 @@ jobs:
           $BT/apksigner verify -v --print-certs android/app/build/outputs/apk/release/app-release.apk | head -12
           $BT/aapt dump badging android/app/build/outputs/apk/release/app-release.apk | grep -E "^package|sdkVersion|targetSdk"
           unzip -tq android/app/build/outputs/apk/release/app-release.apk
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          ls -l $APK
+          # the classes the app reaches by name must survive shrinking
+          mkdir -p /tmp/dx && unzip -qo $APK 'classes*.dex' -d /tmp/dx
+          for c in SmsInboxPlugin SmsReceiver NotifListener BgWorker MainActivity; do cat /tmp/dx/classes*.dex | grep -aq "com/aryavarta/expensetracker/$c" || { echo "MISSING $c after shrinking"; exit 1; }; done
+          cat /tmp/dx/classes*.dex | grep -aq "com/getcapacitor/BridgeActivity" || { echo "MISSING Capacitor bridge"; exit 1; }
+          unzip -l $APK | grep -E 'lib/' | awk '{print $4}' | cut -d/ -f2 | sort -u
 
       - name: Alternate downloads (named APK, zipped APK, checksum)
         run: |
