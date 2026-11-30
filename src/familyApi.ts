@@ -74,7 +74,19 @@ export async function deleteFamily(fid: string, code: string) {
   await saveMine((await famMine()).filter((x) => x.fid !== fid));
 }
 
-export async function setShare(fid: string, on: boolean) { await saveMine((await famMine()).map((x) => (x.fid === fid ? { ...x, share: on, since: on ? x.since : x.since } : x))); }
+/** Sharing ON starts a new sharing period: only expenses made from now on go up, never those made while it was OFF.
+ *  Sharing OFF drops every upload still waiting for this group (deletes stay: they only remove). */
+export async function setShare(fid: string, on: boolean) {
+  const now = Date.now();
+  await saveMine((await famMine()).map((x) => (x.fid === fid ? { ...x, share: on, since: on ? now : x.since } : x)));
+  if (!on) {
+    const pre = `families/${fid}/tx/`;
+    const q = await rd<Op[]>(K_OUT, []);
+    const dropped = q.filter((o) => o.path.startsWith(pre) && o.data !== null).map((o) => o.path.slice(pre.length));
+    await wr(K_OUT, q.filter((o) => !(o.path.startsWith(pre) && o.data !== null)));
+    if (dropped.length) { const sent = await rd<Record<string, Record<string, string>>>(K_SENT, {}); for (const id of dropped) if (sent[fid]) delete sent[fid][id]; await wr(K_SENT, sent); }
+  }
+}
 
 /** Admin only: new invite code (old one stops working). */
 export async function newInviteCode(f: FamInfo): Promise<string> {
@@ -152,7 +164,7 @@ export async function syncShared(db: DB): Promise<number> {
     const rec = (sent[f.fid] = sent[f.fid] || {});
     const exists = new Set(db.txns.map((t) => t.id));
     if (f.share) for (const t of db.txns) {
-      if (t.kind !== 'expense' || t.createdAt < f.since - 1000) continue;
+      if (t.kind !== 'expense' || t.createdAt < f.since) continue;
       const h = sig(t); if (rec[t.id] === h) continue;
       ops.push({ path: `families/${f.fid}/tx/${t.id}`, data: { by: s.uid, byName: name, amountPaise: toPaise(t.amount), kind: 'expense', merchant: t.merchant.slice(0, 60), category: t.category, date: t.date, time: t.time || timeOf(t.createdAt), note: (t.note || '').slice(0, 120), at: t.createdAt } });
       rec[t.id] = h;
