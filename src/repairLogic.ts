@@ -27,7 +27,7 @@ export function findIncomeFixes(db: DB): Fix[] {
     const kindBad = t.kind !== wantKind && t.kind !== 'transfer';
     const sameName = nameKey(p.merchant) === nameKey(t.merchant);
     const parsedWeakOverSpecific = weak(p.merchant) && !weak(t.merchant);
-    const junkSaved = /^(help|e\.?bank|support|customer care)$/i.test(t.merchant.trim());
+    const junkSaved = /^(help|e\.?bank|support|customer care|team slice|slice|slice bank|slice help)$/i.test(t.merchant.trim()) || (!t.renamed && p.kind === 'income' && !weak(t.merchant) && nameKey(t.orig || '').length > 0 && !nameKey(t.orig || '').includes(nameKey(t.merchant)));
     const nameBad = !sameName && (junkSaved || !(parsedWeakOverSpecific && !bulk.has(t.id)) && (!t.renamed || bulk.has(t.id)));
     const refundBad = t.kind === 'income' && t.category === 'Refund' && p.category !== 'Refund';
     const catBad = bulk.has(t.id) && t.category !== p.category && t.category !== 'Salary';

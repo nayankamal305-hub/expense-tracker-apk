@@ -11,6 +11,7 @@ import { computeLoan, addMonths, buildLoanMessage, loansWithDue, upcomingDue, sp
 import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe';
 import { findIncomeFixes, applyIncomeFixes } from '../src/repairLogic';
 import { learnRule } from '../src/store';
+import { cleanText } from '../src/store';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -299,6 +300,13 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('slice sms: received, no sender', g('Received Rs. 39 on 30-Nov-26 in your A/c xx0000 via UPI (Ref ID. 100000000010). Avl. Bal. Rs. 7,486.11 - slice')?.slice(0, 3), ['income', 39, 'Slice bank credit']);
   eq('slice email: credit with no sender', g('Rs 52 credited to your slice account xx0000 via UPI. Best, Team slice. To talk to us, drop an email to help@slice.bank.in')?.slice(0, 3), ['income', 52, 'Slice bank credit']);
   eq('slice email: credit from a business keeps its name', g('Rs 52 credited to your slice account xx0000 via UPI. From Acme Traders RRN 100000000011 Best, Team slice help@slice.bank.in')?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: From NAME, RRN next line', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom Acme Traders\nRRN 100000000012\n\nTransaction date 01-Dec-26\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: From: NAME', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom: Acme Traders\n\nTransaction date 01-Dec-26\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: From and NAME on separate lines', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom\nAcme Traders\nRRN 100000000013\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: NAME then VPA', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom Acme Traders (acme@okbank)\nRRN 100000000014\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: NAME then date, no RRN', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom Acme Traders Transaction date 01-Dec-26\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: html table', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\n<table><tr><td>From</td><td>Acme Traders</td></tr><tr><td>RRN</td><td>100000000015</td></tr></table>\nBest,\nTeam slice\nTo talk to us, drop an email to help@slice.bank.in'))?.slice(0, 3), ['income', 52, 'Acme Traders']);
+  eq('email credit: SBI style', g('Your a/c XX0000 is credited by Rs.52 on 01-12-26 by transfer from ACME TRADERS (Ref No 100000000016). -SBI')?.slice(0, 3), ['income', 52, 'Acme Traders']);
 }
 
 {

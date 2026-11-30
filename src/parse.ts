@@ -137,11 +137,12 @@ export function extractMerchant(text: string, credit: boolean): string {
 function extractMerchantRaw(text: string, credit: boolean): string {
   // the sign-off and footer of an email ('Best, Team slice ... help@slice.bank.in') never names a payer
   const t = text.replace(/\s+/g, ' ').replace(/\s*(?:\bBest,|\bWarm regards\b|\bRegards,|\bTo talk to us\b|\bDigital safety tips\b|\bDo not share\b|\bNever share\b).*$/i, '');
-  const ok = (n: string) => n.length >= 2 && !NOISE.test(n.split(' ')[0]) && !/^\d+$/.test(n);
+  const ok = (n: string) => n.length >= 2 && !/^(?:rs\.?|inr|₹)\s*\d/i.test(n) && !NOISE.test(n.split(' ')[0]) && !/^\d+$/.test(n);
   let m: RegExpMatchArray | null;
   if (credit && /payment[^.]{0,30}received[^.]{0,40}credit card|credit card[^.]{0,40}payment[^.]{0,20}received/i.test(t)) return 'Credit card payment';
   // labelled line of an alert email: 'To NAME RRN ...' / 'From NAME RRN ...'
   m = t.match(/(?:^|[\s.])From\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s+(?:RRN|UTR|Ref|UPI Ref|Txn|Transaction ID|Reference)\b/);
+  if (!(credit && m)) m = t.match(/(?:^|[\s.])(?:From|FROM)\s*:?\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s*(?:\([^)]*\)\s*)?(?=\s+(?:RRN|UTR|Ref|UPI|VPA|Txn|Transaction|Reference|Date|Time|on|via|Bank|A\/c|Account|Balance|Avl|Best|Dated?)\b|\s*[(,;]|\s*$)/);
   if (credit && m) { const n = cleanName(m[1]); if (ok(n)) return /^(?:npci|bhim)\b/i.test(n) ? n.toUpperCase().replace(/^NPCI BHIM$/, 'NPCI BHIM') : titleCase(n); }
   // UPI/P2M/123456789012/PAYEE NAME   or   UPI-123456789012-PAYEE  or  Info: UPI/CR/123/NAME
   m = t.match(/\bUPI[\/-](?:P2[AM]|CR|DR|MOB)?[\/-]?\s*\d{6,}\s*[\/-]\s*([A-Za-z][A-Za-z0-9 .&'_]{1,40}?)(?=\s*[-\/]|\s*$|\s{2,}|\.\s)/i);
@@ -173,7 +174,7 @@ function extractMerchantRaw(text: string, credit: boolean): string {
   if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
   if (credit) {
     const fb = /\b(?:from|by)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/gi; let fm: RegExpExecArray | null;
-    while ((fm = fb.exec(t))) { fb.lastIndex = fm.index + 1; const n = cleanName(fm[1]); if (ok(n) && !/^(?:cash|atm|cheque|clearing|neft|imps|rtgs|upi)\b/i.test(n)) return titleCase(n); }
+    while ((fm = fb.exec(t))) { fb.lastIndex = fm.index + 1; const n = cleanName(fm[1]); if (ok(n) && !/^(?:cash|atm|cheque|clearing|neft|imps|rtgs|upi|transfer|trf|credit|debit)\b/i.test(n)) return titleCase(n); }
   }
   // card spend: "at MERCHANT on", "towards MERCHANT", "Info: MERCHANT"
   m = t.match(/\b(?:at|towards|info:?)\s+([A-Za-z0-9][A-Za-z0-9 .&'_*-]{1,40})/i);

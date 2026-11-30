@@ -6,7 +6,7 @@ import { isDup, richness } from './dedupe';
 import { DB, ReviewItem } from './types';
 import { WEB_CLIENT_ID, timeOf, toDateStr, cleanText, withPrefs } from './store';
 import { sameTxn } from './autosync';
-import { nameFor } from './dedupe';
+import { nameFor, WEAK_NAME } from './dedupe';
 
 export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -376,7 +376,7 @@ export function applyUpgrades(db: DB, ups: GmailUpgrade[]): DB {
   const fix = <T extends { id: string; merchant: string; category: string; orig?: string; origFrom?: string }>(t: T): T => {
     const u = ups.find((x) => x.id === t.id);
     if (!u) return t;
-    const generic = /^bank (debit|credit)$/i.test(t.merchant) || !!t.merchant && t.merchant.length > 38;
+    const generic = WEAK_NAME.test(t.merchant.trim()) || !!t.merchant && t.merchant.length > 38;
     const keep = (t as any).renamed || nameFor(db.nameRules, u.merchant) || nameFor(db.nameRules, t.merchant);
     return { ...t, orig: u.orig, origFrom: u.origFrom, merchant: keep && !generic ? t.merchant : generic || t.merchant !== u.merchant ? u.merchant : t.merchant, category: t.category === 'Other' || generic || t.category === 'Other Income' ? u.category : t.category };
   };
