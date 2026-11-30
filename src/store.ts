@@ -84,7 +84,7 @@ export function loadDB(): DB {
     const raw = localStorage.getItem(KEY);
     if (!raw) { markMigrated(); return emptyDB(); }
     const db = JSON.parse(raw) as DB;
-    if (!db || db.v !== 1) return emptyDB();
+    if (!db || db.v !== 1) { keepCorrupt(raw); return emptyDB(); }
     const out = { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
     if (!localStorage.getItem('fix_kind_v19b')) {
       // one-time: re-read saved SMS/email items with the corrected parser (wrong income/expense type, noisy payee names)
@@ -173,12 +173,19 @@ export function loadDB(): DB {
     }
     return out;
   } catch {
+    // never lose data silently: keep the unreadable text under another key before the next save overwrites it
+    try { const raw = localStorage.getItem(KEY); if (raw) keepCorrupt(raw); } catch { /* ignore */ }
     return emptyDB();
   }
 }
 
+function keepCorrupt(raw: string) {
+  try { if (!localStorage.getItem(KEY + '_unreadable')) localStorage.setItem(KEY + '_unreadable', raw); } catch { /* ignore */ }
+}
+
 export function saveDB(db: DB): void {
-  localStorage.setItem(KEY, JSON.stringify(db));
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch (e) { try { window.dispatchEvent(new CustomEvent('et-save-failed', { detail: String((e as any)?.message || e) })); } catch { /* ignore */ } }
 }
 
 export function allCategories(db: DB): { name: string; color: string }[] {
@@ -281,7 +288,12 @@ export function postDueRecurring(db: DB): DB {
       });
       changed = true;
       const d = parseDate(r.nextDate);
-      if (r.frequency === 'monthly') r.nextDate = toDateStr(new Date(d.getFullYear(), d.getMonth() + 1, r.dayOfMonth || d.getDate()));
+      if (r.frequency === 'monthly') {
+        // clamp to the last day of the next month (31st in a 30-day month posts on the 30th, never skips a month)
+        const want = r.dayOfMonth || d.getDate();
+        const last = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate();
+        r.nextDate = toDateStr(new Date(d.getFullYear(), d.getMonth() + 1, Math.min(want, last)));
+      }
       else if (r.frequency === 'weekly') r.nextDate = toDateStr(new Date(d.getTime() + 7 * 86400000));
       else r.nextDate = toDateStr(new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()));
       if (r.nextDate <= today && r.frequency !== 'monthly' && r.frequency !== 'weekly' && r.frequency !== 'yearly') break;
@@ -337,7 +349,8 @@ export function prevMonthKey(key: string): string {
 
 export function exportCSV(list: Txn[]): string {
   const txns = [...list].sort(cmpNewest); // newest first, by exact time
-  const esc = (v: string) => '"' + String(v).replace(/"/g, '""') + '"';
+  // a leading = + - @ would be run as a formula by Excel / Sheets: prefix a quote
+  const esc = (v: string) => '"' + String(/^[=+\-@\t\r]/.test(String(v)) ? "'" + v : v).replace(/"/g, '""') + '"';
   const rows = [['Date', 'Day', 'Time', 'Type', 'Merchant', 'Category', 'Amount (INR)', 'Location', 'Note'].join(',')];
   for (const t of txns) {
     rows.push([t.date, dayLabel(t.date).split(' ')[0], t.time || timeOf(t.createdAt), t.kind, esc(t.merchant), esc(t.category), String(t.amount), esc(t.location || ''), esc(t.note || '')].join(','));

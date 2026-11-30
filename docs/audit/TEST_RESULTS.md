@@ -1,0 +1,53 @@
+# Test results, v1.9.27
+
+## Automated calculation tests (`npm test`, tests/calc.test.ts)
+Run with node after bundling with esbuild. 32 checks, 32 passed, 0 failed.
+Before the fixes in this version, 3 checks failed (monthly item on the 31st, CSV formula text, and a test written too strictly for OTP wording). The first two were real bugs and are fixed.
+
+Covers: SMS amount and debit/credit reading, OTP, scheduled-debit and completed-debit filtering, group balances (sum to zero, settlement, overpayment, pairwise netting), INR formatting, period ranges (month, quarter, year, leap February), monthly recurring month-end rule, CSV export safety, duplicate detection across SMS and email, backup merge applied twice, one account per bank.
+
+```
+PASS sms debit amount
+PASS sms credit amount is not the balance
+PASS otp message is filtered
+PASS otp for upi txn is filtered
+PASS scheduled debit is filtered
+PASS completed debit passes the filter
+PASS detectKind debit
+PASS detectKind credit
+PASS balances: owner net +66.66
+PASS balances: two pairs owe owner
+PASS balances: nets sum to zero
+PASS settlement clears the pair
+PASS overpayment flips direction
+PASS pairwise netting
+PASS INR grouping lakh
+PASS INR small
+PASS INR negative
+PASS INR drops paise (display rounds to rupee)
+PASS rounded sum of ten 0.10 is 1.00
+PASS month range Feb 2028
+PASS quarter range
+PASS year range
+PASS periodMonths quarter
+PASS monthly on the 31st posts in February (clamped to month end)
+PASS monthly on the 31st never posts twice in one month
+PASS csv: merchant starting with = is neutralised
+PASS same ref + amount from SMS and email is one payment
+PASS different ref on a different day is a new payment
+PASS dedupe keeps one of two
+PASS restoring the same backup twice adds nothing
+PASS restore adds the missing txn only
+PASS same bank account is one entry
+32 passed, 0 failed
+```
+
+## Browser harness tests (headless Chrome, 385x854 phone size, simulated safe areas, real touch events)
+All run on the v1.9.27 build: 0 failures.
+- Core flows and QA: 10, 7, 7, 17 and 17 checks passing across five test files.
+- Layout and overflow at phone size: 17 passing.
+- Touch scrolling on Home, Analyse, History, More, Email sync, Accounts, Currency, Add sheet and detail sheet: 10 passing.
+- Bottom nav fit at 320, 360, 385 and 412 px, no focus ring, transparent tap highlight: 32 passing.
+
+## Not tested
+A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebase rules and the shared group network calls, background workers, Android versions other than the headless browser. The Java code was read, not run.
