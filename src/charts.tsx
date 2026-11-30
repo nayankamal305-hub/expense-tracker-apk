@@ -76,7 +76,7 @@ export function TrendCharts({ db, period, anchor, kind, onShift, colorOf }: { db
     let run = 0;
     const bal = bs.map((b) => (run += b.inc - b.exp));
     if (metric === 'savings') return [{ key: 'sav', color: C.sav, name: 'Savings', v: bs.map((b) => b.inc - b.exp) }];
-    if (metric === 'balance') return [{ key: 'bal', color: C.bal, name: 'Running balance', v: bal }];
+    if (metric === 'balance') return [{ key: 'bal', color: C.bal, name: 'Cumulative savings', v: bal }];
     return [{ key: 'inc', color: C.inc, name: 'Income', v: bs.map((b) => b.inc) }, { key: 'exp', color: C.exp, name: 'Expense', v: bs.map((b) => b.exp) }];
   }, [bs, metric]);
   const all = series.flatMap((x) => x.v);
@@ -135,7 +135,7 @@ export function TrendCharts({ db, period, anchor, kind, onShift, colorOf }: { db
           {stat('Saved', cur.sav, prev && prev.sav > 0 ? pct(cur.sav, prev.sav) : null, 'up')}
         </div>
         <div className="seg" style={{ marginBottom: 6 }}><Chip on={mode2 === 'bars'} label="Bars" go={() => setMode('bars')} /><Chip on={mode2 === 'line'} label="Line" go={() => setMode('line')} /></div>
-        <div className="seg" style={{ marginBottom: 6 }}><Chip on={metric === 'both'} label="Income + expense" go={() => setMetric('both')} /><Chip on={metric === 'savings'} label="Savings" go={() => setMetric('savings')} /><Chip on={metric === 'balance'} label="Balance" go={() => setMetric('balance')} /></div>
+        <div className="seg" style={{ marginBottom: 6 }}><Chip on={metric === 'both'} label="Income + expense" go={() => setMetric('both')} /><Chip on={metric === 'savings'} label="Savings" go={() => setMetric('savings')} /><Chip on={metric === 'balance'} label="Cumulative" go={() => setMetric('balance')} /></div>
         <div className="seg" style={{ marginBottom: 4 }}>{opts.map((o) => <Chip key={o} on={by === o} label={'By ' + o} go={() => { setBy(o); setSel(null); }} />)}</div>
         <svg {...svgProps} role="img" aria-label="Income and expense chart">
           {ticks.map((t, i) => <g key={i}><line x1={PL} x2={W - PR} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={t === 0 ? 1 : 0.5} /><text x={PL - 4} y={y(t) + 3} textAnchor="end" fontSize="8" style={{ fill: 'var(--muted)' }}>{compact(t)}</text></g>)}
@@ -144,7 +144,7 @@ export function TrendCharts({ db, period, anchor, kind, onShift, colorOf }: { db
           {mode2 === 'line' && series.map((sr) => <g key={sr.key}>
             <polyline fill="none" stroke={sr.color} strokeWidth="2" strokeLinejoin="round" points={sr.v.map((v, i) => `${cx(i)},${y(v)}`).join(' ')} />
             {sr.v.map((v, i) => <circle key={i} cx={cx(i)} cy={y(v)} r={n > 40 ? 1.6 : 3} fill={sr.color} />)}
-            {n <= 12 && sr.v.map((v, i) => (v !== 0 || n <= 6) && <text key={'t' + i} x={cx(i)} y={y(v) + (sr.key === 'exp' ? 11 : -6)} textAnchor="middle" fontSize="8" style={{ fill: sr.color }}>{compact(v)}</text>)}
+            {n <= 8 && sr.v.map((v, i) => { const o = series.length > 1 ? series.find((z) => z.key !== sr.key)!.v[i] : v - 1; const below = series.length > 1 && v < o; const ty = below ? y(v) + 12 : y(v) - 6; return (v !== 0 || n <= 6) && <text key={"t" + i} x={Math.min(W - PR - 8, Math.max(PL + 8, cx(i)))} y={Math.min(H - PB - 3, Math.max(PT + 8, ty))} textAnchor="middle" fontSize="9" stroke="#1b1f27" strokeWidth="2.5" paintOrder="stroke" style={{ fill: sr.color }}>{compact(v)}</text>; })}
           </g>)}
           {metric !== 'balance' && series.map((sr) => <line key={'a' + sr.key} x1={PL} x2={W - PR} y1={y(avg(sr.v))} y2={y(avg(sr.v))} stroke={sr.color} strokeDasharray="4 3" strokeWidth="1" opacity=".7" />)}
           {pk && <text x={cx(pk[1])} y={y(pk[0]) - 3} textAnchor="middle" fontSize="9" style={{ fill: '#fff' }}>▲</text>}
@@ -152,8 +152,9 @@ export function TrendCharts({ db, period, anchor, kind, onShift, colorOf }: { db
           {bs.map((b, i) => i % every === 0 && <text key={'l' + i} x={cx(i)} y={H - 7} textAnchor="middle" fontSize="8" style={{ fill: 'var(--muted)' }}>{b.label}</text>)}
           {bs.map((_, i) => <rect key={'h' + i} x={PL + gw * i} y={PT} width={gw} height={H - PT - PB} fill="transparent" onClick={() => setSel(sel === i ? null : i)} />)}
         </svg>
+        {metric === 'balance' && <div className="sub">Cumulative savings: income minus expense added up over the selected period, starting from 0. It is not your bank balance.</div>}
         <div className="legend" style={{ flexWrap: 'wrap' }}>{series.map((sr) => <span key={sr.key}><i style={{ background: sr.color }} /> {sr.name} (avg {compact(avg(sr.v))})</span>)}</div>
-        {pk && lw && <div className="sub" style={{ marginTop: 4 }}>▲ highest {metric === 'both' ? 'expense' : series[0].name.toLowerCase()}: {bs[pk[1]].full}, {fmtINR(pk[0])} · ▼ lowest: {bs[lw[1]].full}, {fmtINR(lw[0])}. Dashed line is the average. Swipe to change period.</div>}
+        {pk && lw && <div className="sub" style={{ marginTop: 4 }}>▲ highest {metric === 'both' ? 'expense' : series[0].name.toLowerCase()}: {bs[pk[1]].full}, {fmtINR(pk[0])} · ▼ lowest: {bs[lw[1]].full}, {fmtINR(lw[0])}. Dashed line is the average. Swipe left or right to change period.</div>}
         {detail && (
           <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)' }}>
             <div style={{ fontWeight: 700 }}>{detail.b.full}</div>

@@ -143,7 +143,19 @@ export default function App() {
 
   // Hardware back: close the top sheet/dialog, then a sub-screen, then go to Home; exit only from Home.
   useBack(screen !== null, () => setScreen(null));
-  useBack(screen === null && tab !== 'home', () => setTab('home'));
+  // tab history: Back returns to the tab you came from, then Home, then exits
+  const tabHist = useRef<Tab[]>([]);
+  const prevTab = useRef<Tab>(tab);
+  const goingBack = useRef(false);
+  useEffect(() => {
+    if (goingBack.current) { goingBack.current = false; prevTab.current = tab; return; }
+    if (prevTab.current !== tab) { tabHist.current.push(prevTab.current); if (tabHist.current.length > 20) tabHist.current.shift(); prevTab.current = tab; }
+  }, [tab]);
+  useBack(screen === null && tab !== 'home', () => {
+    let to: Tab = 'home';
+    while (tabHist.current.length) { const x = tabHist.current.pop()!; if (x !== tab) { to = x; break; } }
+    goingBack.current = true; setTab(to);
+  });
   useEffect(() => {
     let h: { remove: () => void } | null = null;
     CapApp.addListener('backButton', () => { if (!handleBack()) CapApp.exitApp(); }).then((x) => { h = x; }).catch(() => {});

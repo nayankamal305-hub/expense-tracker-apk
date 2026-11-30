@@ -36,6 +36,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { CatIcon, catIcon, NewCategorySheet } from './cat';
 import { getProfile, setProfile, firstName, signOutLocal } from './auth';
+import { useBack } from './extra';
 
 /** Display only: drops stacked combining marks and invisible characters that draw on top of the line above. */
 export const shownName = (n: string) => (n || '').replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
@@ -237,6 +238,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   const [anchor, setAnchor] = useState(todayStr());
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [catSel, setCatSel] = useState<string | null>(null);
+  const [catAll, setCatAll] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const [showCatForm, setShowCatForm] = useState(false);
   const [showIncCatForm, setShowIncCatForm] = useState(false);
@@ -369,12 +371,13 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
       {byCat.length > 0 && (
         <div className="card">
           <div className="card-title">Categories <span className="sub">(tap to see all)</span></div>
-          {byCat.map((c) => (
+          {(catAll ? byCat : byCat.slice(0, 6)).map((c) => (
             <div key={c.label} onClick={() => setCatSel(c.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '6px 0', cursor: 'pointer' }}>
               <span>{c.icon} {c.label} <span style={{ color: 'var(--muted)' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
             </div>
           ))}
+          {byCat.length > 6 && <button className="btn-small btn-wide" onClick={() => setCatAll(!catAll)}>{catAll ? 'Show less' : `Show more (${byCat.length - 6} more)`}</button>}
         </div>
       )}
 
@@ -666,7 +669,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.57 (build 70). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.58 (build 71). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
@@ -712,6 +715,8 @@ function SortChips({ mode, setMode }: { mode: SortMode; setMode: (m: SortMode) =
 }
 function CatTxnSheet({ db, label, kind, list, periodText, close, onEdit, onDelete }: { db: DB; label: string; kind: string; list: Txn[]; periodText: string; close: () => void; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
   const [mode, setMode] = useState<SortMode>('recent');
+  const [lim, setLim] = useState(15);
+  useBack(true, close);
   const total = list.reduce((a, t) => a + t.amount, 0);
   return (
     <div className="sheet-backdrop" onClick={close}>
@@ -720,7 +725,8 @@ function CatTxnSheet({ db, label, kind, list, periodText, close, onEdit, onDelet
         <div className="sub">{periodText} · {list.length} {kind} transaction{list.length === 1 ? '' : 's'}</div>
         <div style={{ fontSize: 28, fontWeight: 800, margin: '6px 0' }}>{fmtINR(total)}</div>
         <SortChips mode={mode} setMode={setMode} />
-        {sortTx(list, mode).map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
+        {sortTx(list, mode).slice(0, lim).map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
+        {list.length > 15 && <button className="btn-small btn-wide" onClick={() => setLim(lim > 15 ? 15 : list.length)}>{lim > 15 ? 'Show less' : `Show more (${list.length - 15} more)`}</button>}
         <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={close}>Close</button>
       </div>
     </div>
