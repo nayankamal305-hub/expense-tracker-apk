@@ -36,6 +36,8 @@ import { Share } from '@capacitor/share';
 import { CatIcon, catIcon, NewCategorySheet } from './cat';
 import { getProfile, setProfile, firstName, signOutLocal } from './auth';
 
+/** Display only: drops stacked combining marks and invisible characters that draw on top of the line above. */
+export const shownName = (n: string) => (n || '').replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 export interface Ctx {
   db: DB;
   update: (fn: (db: DB) => DB) => void;
@@ -105,7 +107,7 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
       <CatIcon db={db} name={t.category} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-          <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.merchant}</span>
+          <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', minWidth: 0, lineHeight: 1.3 }}>{shownName(t.merchant)}</span>
           <span style={{ fontWeight: 700, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)', whiteSpace: 'nowrap' }}>
             {t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}
           </span>
