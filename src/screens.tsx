@@ -1,6 +1,7 @@
 import { getTheme, setTheme, Theme } from './theme';
 import { curSym } from './currency';
 import { PermCard, ReconnectCard } from './permCard';
+import { summarize } from './accounts';
 import { memo, useMemo, useState } from 'react';
 import {
   DB,
@@ -147,6 +148,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       .map(([label, value]) => ({ label, value, color: categoryColor(db, label), icon: catIcon(db, label) }));
   }, [db, mk]);
 
+  const acctCount = useMemo(() => summarize(db.txns).length, [db.txns]);
   const dayNum = new Date().getDate();
   const daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
   const todaySpent = thisMonth.filter((t) => t.kind === 'expense' && t.date === todayStr()).reduce((a, t) => a + t.amount, 0);
@@ -163,6 +165,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <div className="greet">Hi {firstName(getProfile()?.name || '')} 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
       <ReconnectCard />
+      {acctCount > 0 && <div className="card" onClick={() => ctx.openScreen('accounts')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><div style={{ fontWeight: 600 }}>💳 Accounts &amp; cards</div><div className="sub">{acctCount} found from your SMS and email · tap for spent, received, top payees</div></div><div>›</div></div>}
       <PermCard />
 
       <div className="card hero">
@@ -694,6 +697,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
+    { label: '💳 Accounts & cards', sub: 'Found automatically from SMS and email: spent, received, top payees', screen: 'accounts' },
     { label: '💱 Currency & converter', sub: 'App currency, live rates: USD ⇄ INR, EUR, CNY…', screen: 'currency' },
     { label: '🔐 Google account', sub: 'Sign in, Gmail accounts to read, Drive backup', screen: 'google' },
   ];
@@ -714,7 +718,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.21 (build 34). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.22 (build 35). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

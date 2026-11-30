@@ -39,7 +39,7 @@ export function findDate(s: string, refTs: number): string | null {
 const AMT = '(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)';
 const num = (s: string) => Number(s.replace(/,/g, ''));
 
-const BANKS: [RegExp, string][] = [
+export const BANKS: [RegExp, string][] = [
   [/hdfc/i, 'HDFC'], [/icici/i, 'ICICI'], [/\bsbi\b|state bank/i, 'SBI'], [/axis/i, 'Axis'], [/kotak/i, 'Kotak'], [/\bslice\b/i, 'Slice'], [/yes bank/i, 'Yes Bank'],
   [/idfc/i, 'IDFC First'], [/indusind/i, 'IndusInd'], [/\bpnb\b|punjab national/i, 'PNB'], [/baroda|\bbob\b/i, 'Bank of Baroda'], [/canara/i, 'Canara'], [/federal/i, 'Federal'],
   [/\brbl\b/i, 'RBL'], [/onecard|one card/i, 'OneCard'], [/amex|american express/i, 'Amex'], [/hsbc/i, 'HSBC'], [/\bau (?:small|bank)/i, 'AU'], [/\bcred\b/i, 'CRED'], [/idbi/i, 'IDBI'],

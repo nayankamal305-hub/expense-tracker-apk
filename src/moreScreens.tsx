@@ -130,6 +130,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <div className="card">
         <div className="sub">New bank emails and SMS are added automatically. Pull down on Home to refresh any time.</div>
         <div className="sub" style={{ marginTop: 4 }}>{db.lastSyncResult ? `Last: ${db.lastSyncResult}` : 'Waiting for the first transaction.'}</div>
+        {(() => { let d: any = null; try { d = JSON.parse(localStorage.getItem('et_sms_diag') || 'null'); } catch { /* ignore */ } return d ? <div className="sub" style={{ marginTop: 6, fontSize: 11 }}>SMS check {new Date(d.at).toLocaleTimeString()}: access {d.perm}, notification access {d.notif ? 'on' : 'off'}, inbox read {d.inbox}, live {d.queued}, bank-like {d.bankLike}, parsed {d.parsed}, added {d.added}{d.err ? `, error ${d.err}` : ''}</div> : null; })()}
         {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Notification access is off, so UPI app alerts and Gmail notifications are missed.</div>}
         {!nAccess && <button className="btn-primary" style={{ marginTop: 8 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
       </div>

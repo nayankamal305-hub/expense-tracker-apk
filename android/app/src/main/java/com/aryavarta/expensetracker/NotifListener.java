@@ -16,13 +16,22 @@ public class NotifListener extends NotificationListenerService {
         "com.microsoft.office.outlook",
         "com.samsung.android.email.provider",
     };
+    /** SMS apps: their notification is a second way to get a bank SMS in real time (works even when the SMS permission is blocked). */
+    private static final String[] SMS_PKGS = {
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.android.mms",
+        "com.android.messaging",
+    };
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             String pkg = sbn.getPackageName();
             boolean ok = false;
+            boolean isSms = false;
             for (String p : PKGS) if (p.equals(pkg)) ok = true;
+            for (String p : SMS_PKGS) if (p.equals(pkg)) { ok = true; isSms = true; }
             if (!ok) return;
             Notification n = sbn.getNotification();
             if (n == null || n.extras == null) return;
@@ -31,7 +40,8 @@ public class NotifListener extends NotificationListenerService {
             CharSequence text = e.getCharSequence(Notification.EXTRA_BIG_TEXT);
             if (text == null) text = e.getCharSequence(Notification.EXTRA_TEXT);
             if (text == null) return;
-            Queue.add(this, "notif:" + pkg, "", title == null ? "" : title.toString(), text.toString(), sbn.getPostTime());
+            if (isSms) Queue.add(this, "smsnotif:" + pkg, title == null ? "" : title.toString(), "", text.toString(), sbn.getPostTime());
+            else Queue.add(this, "notif:" + pkg, "", title == null ? "" : title.toString(), text.toString(), sbn.getPostTime());
         } catch (Exception ignored) { }
     }
 }

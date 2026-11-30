@@ -17,14 +17,14 @@ export interface ParsedTxn {
 const BANK_HINTS = [
   'sbi', 'hdfc', 'icici', 'axis', 'kotak', 'pnb', 'bob', 'canara', 'union bank',
   'yes bank', 'idfc', 'indusind', 'rbl', 'federal', 'bandhan', 'paytm', 'phonepe',
-  'gpay', 'google pay', 'bhim', 'upi', 'visa', 'mastercard', 'rupay', 'sbm',
+  'gpay', 'google pay', 'bhim', 'upi', 'visa', 'mastercard', 'rupay', 'sbm', 'slice', 'onecard', 'amex', 'hsbc', 'idbi', 'cred', 'jupiter', 'bank',
 ];
 
 /** Parse an Indian bank SMS into a transaction. Returns null if it is not a money SMS. */
 export function parseBankSMS(body: string): ParsedTxn | null {
-  const text = body.replace(/\s+/g, ' ').trim();
+  const text = body.replace(/\s+/g, ' ').trim().replace(/\s+-\s?[A-Za-z]{2,12}\s*$/, ''); // drop the "-slice" / "-SBI" signature
   const lower = text.toLowerCase();
-  const isMoney = /debited|credited|spent|paid|received|withdrawn|deposited|txn|transaction|upi|neft|imps|\bdr\b|\bcr\b|\bsent\b|credit card|debit card|purchase/.test(lower);
+  const isMoney = /debited|credited|spent|paid|received|withdrawn|deposited|txn|transaction|upi|neft|imps|\bdr\b|\bcr\b|\bsent\b|credit card|debit card|purchase|\b(?:credit|debit) for\b|has (?:credit|debit)/.test(lower);
   if (!isMoney) return null;
 
   // Amount: Rs. 1,234.56 / INR 1234 / Rs 1234
@@ -36,7 +36,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
   const kind = detectKind(text);
   const isCredit = kind === 'income';
-  const merchant = extractMerchant(text, isCredit) || (isCredit ? 'Bank credit' : 'Bank debit');
+  const merchant = (extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? 'Bank credit' : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
   let date = todayStr();
@@ -244,8 +244,8 @@ export function looksLikeBankSMS(body: string, sender: string): boolean {
   const s = sender.toLowerCase();
   const b = body.toLowerCase();
   if (BANK_HINTS.some((h) => s.includes(h))) return true;
-  if (/^[a-z]{2}-[a-z]+$/.test(s) && /rs\.?|inr|₹|debited|credited/.test(b)) return true;
-  return /debited|credited/.test(b) && /rs\.?|inr|₹/.test(b);
+  if (/^[a-z]{2}-[a-z0-9]+(-[a-oq-z])?$/.test(s.trim()) && /rs\.?|inr|₹/.test(b) && /debited|credited|spent|paid|received|withdrawn|sent|deducted|purchase|txn|transaction|upi/.test(b)) return true;
+  return /debited|credited|spent|withdrawn|deducted/.test(b) && /rs\.?|inr|₹/.test(b);
 }
 
 export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[], extra?: { time?: string; orig?: string; origFrom?: string }): ReviewItem {
@@ -389,7 +389,7 @@ export function notTxnReason(text: string): string | null {
   const head = t.slice(0, 400);
   const AMT = '(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d{1,2})?';
   const VERB = '(?:debited|credited|spent|paid|received|withdrawn|deposited|deducted|transferred|refunded|sent|purchased)';
-  const strong = new RegExp(`\\btxn\\b[^.]{0,25}${AMT}[^.]{0,40}\\bdone\\b|${AMT}[^.]{0,70}\\b${VERB}\\b|\\b${VERB}\\b[^.]{0,70}${AMT}|\\b(?:debited|credited)\\b[^.]{0,40}\\b(?:by|with|for)\\s+[\\d,]+(?:\\.\\d{1,2})?`, 'i').test(t);
+  const strong = new RegExp(`\\b(?:has )?(?:credit|debit)(?:ed)? for\\b[^.]{0,60}${AMT}|\\btxn\\b[^.]{0,25}${AMT}[^.]{0,40}\\bdone\\b|${AMT}[^.]{0,70}\\b${VERB}\\b|\\b${VERB}\\b[^.]{0,70}${AMT}|\\b(?:debited|credited)\\b[^.]{0,40}\\b(?:by|with|for)\\s+[\\d,]+(?:\\.\\d{1,2})?`, 'i').test(t);
   if (!strong) return 'no completed debit/credit with an amount';
   const om = t.search(/\b(?:otp|one[- ]?time (?:password|pin)|verification code)\b/i);
   const v0 = t.search(new RegExp(`\\b${VERB}\\b`, 'i'));

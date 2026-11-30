@@ -49,20 +49,21 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   const notif = await notifAccess();
   const msgs: RawMsg[] = [];
   let error: string | undefined;
+  const diag = { at: Date.now(), perm, notif, queued: 0, inbox: 0, bankLike: 0, parsed: 0, added: 0, err: '' };
   try {
     const q = await SmsInbox.drainQueue();
-    for (const m of q.items || []) msgs.push(m);
+    for (const m of q.items || []) { msgs.push(m); diag.queued++; }
   } catch (e: any) { error = String(e?.message || e); }
-  if (perm === 'granted') {
+  {
     try {
       const last = (await Preferences.get({ key: LAST_SCAN })).value;
       const all = fullScan || !last || !localStorage.getItem('rescan_v1919'); // one full re-read after the filter update
       localStorage.setItem('rescan_v1919', '1');
       const minDate = all ? 0 : Math.max(0, Number(last) - 3600000);
       const r = await SmsInbox.getMessages({ minDate, limit: all ? 20000 : 400 });
-      for (const m of r.messages || []) msgs.push({ source: 'sms', sender: m.sender || '', body: m.body || '', ts: m.ts });
+      for (const m of r.messages || []) { msgs.push({ source: 'sms', sender: m.sender || '', body: m.body || '', ts: m.ts }); diag.inbox++; }
       await Preferences.set({ key: LAST_SCAN, value: String(Date.now()) });
-    } catch (e: any) { error = String(e?.message || e); }
+    } catch (e: any) { if (!/NO_PERMISSION/.test(String(e?.message || e))) error = String(e?.message || e); }
   }
   const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
   const items: ReviewItem[] = [];
@@ -75,6 +76,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     if (!isEmail) noteBillText(text, m.sender || '', m.ts || Date.now(), trustedBillSMS(m.sender || '') || looksLikeBankSMS(m.body, m.sender || ''));
     else if (m.source.startsWith('notif:')) noteBillText(text, m.title || '', m.ts || Date.now(), trustedBillNotif(m.source, m.title || '', m.body, db.emailSenders));
     if (!isEmail && !looksLikeBankSMS(m.body, m.sender)) continue;
+    if (!isEmail) { diag.bankLike++; if (notTxnReason(m.body)) continue; }
     if (isEmail && !isShare && !/(debited|credited|spent|paid|received|withdrawn|txn|transaction|upi)/i.test(text)) continue;
     if (isEmail && !isShare && !looksLikeAlert(text)) continue;
     if (isEmail && !isShare) {
@@ -84,6 +86,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     }
     const p = parseBankSMS(text);
     if (!p) continue;
+    diag.parsed++;
     if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);
     else if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
       const d = new Date(m.ts || Date.now());
@@ -111,6 +114,8 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     items.push(it);
     known.push(it);
   }
+  diag.added = items.length; diag.err = error || '';
+  if (diag.inbox || diag.queued || perm !== 'granted') { try { localStorage.setItem('et_sms_diag', JSON.stringify(diag)); } catch { /* ignore */ } }
   const byAcct = new Map<string, number>();
   for (const m of msgs) if (m.source.startsWith('gmailapi:')) byAcct.set(m.sender || m.source.slice(9), (byAcct.get(m.sender || m.source.slice(9)) || 0) + 1);
   for (const [acct, n] of byAcct) await noteMailStatus({ email: acct, read: n, found: items.filter((i) => (i.origFrom || '').includes(acct)).length, completed: upgrades.length }, 'background check');

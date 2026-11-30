@@ -107,6 +107,7 @@ export async function googleSignIn(forceChooser: boolean): Promise<{ email: stri
   const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
   a[email] = { token: res.accessToken, exp: Date.now() + 55 * 60 * 1000 };
   await writeJSON(PREF_ACCOUNTS, a);
+  void authorizeAccount(email); // one-time consent so later renewals are silent
   return { email, token: res.accessToken };
 }
 
@@ -184,12 +185,30 @@ async function setReconnect(email: string, need: boolean) {
 }
 /** Interactive sign-in (Google's own chooser) for an account whose token expired and could not be renewed silently. */
 export async function reconnectAccount(): Promise<string> {
+  const need = (await reconnectList())[0] || '';
+  // best path: Google's one-time consent for exactly this account, after which token renewal is silent for good
+  const ok = await authorizeAccount(need);
+  if (ok) { await setReconnect(need, false); return need; }
   const r = await googleSignIn(false);
+  await authorizeAccount(r.email);
   await setReconnect(r.email, false);
-  const l = await reconnectList();
-  // a token for this account is fresh now; the other flagged accounts stay flagged until they are reconnected too
-  void l;
   return r.email;
+}
+
+/** Make sure Google Play services holds a long-lived grant for this account (shows Google's consent once if needed). */
+export async function authorizeAccount(email: string): Promise<boolean> {
+  try {
+    const { SmsInbox, isNative } = await import('./autosync');
+    if (!isNative() || !email) return false;
+    let t: string | undefined;
+    try { const r = await SmsInbox.gmailToken({ email }); t = r?.token; } catch { /* needs user */ }
+    if (!t) { const r = await SmsInbox.authorizeInteractive({ email }); t = r?.token; }
+    if (!t) return false;
+    const a = await readJSON<Record<string, Stored>>(PREF_ACCOUNTS, {});
+    a[email.toLowerCase()] = { token: t, exp: Date.now() + 50 * 60 * 1000 };
+    await writeJSON(PREF_ACCOUNTS, a);
+    return true;
+  } catch { return false; }
 }
 
 /** Sync with automatic recovery: a rejected (401) token is thrown away, a new one is requested silently and the read is retried once. */

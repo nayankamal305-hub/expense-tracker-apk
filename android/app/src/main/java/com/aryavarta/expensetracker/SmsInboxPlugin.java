@@ -47,7 +47,8 @@ public class SmsInboxPlugin extends Plugin {
 
     @PluginMethod
     public void getMessages(PluginCall call) {
-        if (getPermissionState("sms") != PermissionState.GRANTED) {
+        // READ_SMS alone is enough to read the inbox (the combined alias also needs RECEIVE_SMS, which some phones grant separately)
+        if (androidx.core.content.ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_SMS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             call.reject("NO_PERMISSION");
             return;
         }
@@ -237,5 +238,32 @@ public class SmsInboxPlugin extends Plugin {
             getContext().startActivity(j);
         }
         call.resolve();
+    }
+
+    /** Shows Google's one-time consent for this account so later token requests are silent (no more hourly expiry). */
+    @PluginMethod
+    public void authorizeInteractive(PluginCall call) {
+        final String email = call.getString("email", "");
+        new Thread(() -> {
+            try {
+                java.util.List<com.google.android.gms.common.api.Scope> scopes = java.util.Arrays.asList(
+                    new com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/gmail.readonly"),
+                    new com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive.appdata"));
+                com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder b = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder().setRequestedScopes(scopes);
+                if (email != null && !email.isEmpty()) b.setAccount(new android.accounts.Account(email, "com.google"));
+                com.google.android.gms.auth.api.identity.AuthorizationResult r = com.google.android.gms.tasks.Tasks.await(
+                    com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(getContext()).authorize(b.build()), 40, TimeUnit.SECONDS);
+                if (!r.hasResolution() && r.getAccessToken() != null) {
+                    JSObject o = new JSObject(); o.put("token", r.getAccessToken()); call.resolve(o); return;
+                }
+                if (r.getPendingIntent() == null) { call.reject("NO_RESOLUTION"); return; }
+                MainActivity.pendingAuth = call;
+                final android.app.PendingIntent pi = r.getPendingIntent();
+                getActivity().runOnUiThread(() -> {
+                    try { getActivity().startIntentSenderForResult(pi.getIntentSender(), 9301, null, 0, 0, 0); }
+                    catch (Exception e) { MainActivity.pendingAuth = null; call.reject(String.valueOf(e.getMessage())); }
+                });
+            } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        }).start();
     }
 }
