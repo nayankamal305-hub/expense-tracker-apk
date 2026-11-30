@@ -62,6 +62,13 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Re-sign with v1 + v2 + v3 (same stable key, widest installer compatibility)
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          cd android/app/build/outputs/apk/debug
+          $BT/apksigner sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" --ks-key-alias expense --key-pass "pass:$KS_PASS" --min-sdk-version 23 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out signed.apk app-debug.apk
+          mv signed.apk app-debug.apk
+
       - name: Verify the APK (signature schemes, manifest)
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
