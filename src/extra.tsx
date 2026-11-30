@@ -8,7 +8,7 @@ import { CatIcon, NewCategorySheet } from './cat';
 import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields, mergeBackup } from './dedupe';
-import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken } from './google';
+import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
 const stack: { id: number; fn: () => void }[] = [];
@@ -377,57 +377,29 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
       <div className="greet">Google account</div>
       <MailStatusCard db={db} update={ctx.update} />
       <div className="card">
-        <div className="card-title">Login & backup account</div>
-        <div className="sub">One account only. Your backup goes to this account's hidden app storage on Google Drive.</div>
+        <div className="card-title">Backup</div>
         {login ? (
           <>
-            <div style={{ margin: '8px 0' }}><b>{login}</b> · {states[login] === 'ok' ? 'connected' : 'tap Sign in again'}</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {states[login] !== 'ok' && <button className="btn-small" disabled={busy} onClick={() => run(async () => { await loginWithGoogle(); })}>Sign in again</button>}
-              <button className="btn-small" disabled={busy} onClick={() => run(async () => { const id = await backupToDrive(db); ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `Google Drive (${login}), ${db.txns.length} transactions` })); setMsg(`Backed up ${db.txns.length} transactions to Google Drive (${id.slice(0, 8)}…).`); })}>☁ Back up now</button>
+            <div className="sub">{login} · {states[login] === 'ok' ? 'connected' : 'needs reconnect'} · backs up by itself every day</div>
+            <div className="sub">{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'No backup yet.'}</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+              {states[login] !== 'ok' && <button className="btn-primary" disabled={busy} onClick={() => run(async () => { await loginWithGoogle(); })}>Reconnect</button>}
+              <button className="btn-small" disabled={busy} onClick={() => run(async () => { const id = await backupToDrive(db); ctx.update((d) => ({ ...d, lastBackup: new Date().toISOString(), lastBackupResult: `Google Drive (${login}), ${db.txns.length} transactions` })); setMsg(`Backed up ${db.txns.length} transactions.`); void id; })}>Back up now</button>
               <button className="btn-small" disabled={busy} onClick={() => run(async () => {
                 const r = await restoreFromDrive();
-                if (!r) { setMsg('No backup found in this account yet.'); return; }
-                ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); setMsg(`Merged the backup: ${r.txns.length} transactions in it. Existing ones are not added again.`);
-              })}>⬇ Restore</button>
-              <button className="btn-small" onClick={() => run(async () => { await logoutGoogle(); })}>Log out</button>
+                if (!r) { setMsg('No backup found yet.'); return; }
+                ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); setMsg(`Restored: ${r.txns.length} transactions merged, no duplicates.`);
+              })}>Restore</button>
             </div>
           </>
         ) : (
           <button className="btn-primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const e = await loginWithGoogle();
             let note = '';
             if (db.txns.length === 0) {
-              try { const r = await restoreFromDrive(); if (r) { ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); note = ` Restored ${r.txns.length} transactions from your Google backup.`; } } catch { /* no backup yet */ }
+              try { const r = await restoreFromDrive(); if (r) { ctx.update((d) => ({ ...mergeBackup(d, { ...r, groups: r.groups || [] } as any), googleClientId: d.googleClientId })); note = ` Restored ${r.txns.length} transactions.`; } } catch { /* no backup yet */ }
             }
-            setMsg(`Signed in as ${e}. It also reads this account's bank emails.${note}`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
+            setMsg(`Signed in as ${e}.${note}`); })}>{busy ? 'Opening Google…' : 'Sign in with Google'}</button>
         )}
-      </div>
-      <div className="card">
-        <div className="card-title">Daily backup</div>
-        <div className="sub">Like WhatsApp chat backup: once a day to your login account's hidden Google Drive storage. A new install restores from it right after you sign in (if the app is empty).</div>
-        <label className="check-row" style={{ marginTop: 8 }}><input type="checkbox" checked={db.autoBackup} onChange={(ev) => ctx.update((d) => ({ ...d, autoBackup: ev.target.checked }))} /> Back up automatically every day</label>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-          <span className="sub">At</span>
-          <input className="input" type="time" style={{ width: 130, margin: 0 }} value={db.backupTime} onChange={(ev) => ctx.update((d) => ({ ...d, backupTime: ev.target.value || '02:00' }))} />
-        </div>
-        <div className="sub" style={{ marginTop: 6 }}>{db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'No backup yet.'}</div>
-        <BgLine />
-        <div className="sub">Runs by itself in the background around that time, even when the app is closed (needs internet). If the line above shows a sign-in error, open this screen and sign in once. You can also tap Back up now.</div>
-      </div>
-      <div className="card">
-        <div className="card-title">Gmail accounts to read bank emails (2-3)</div>
-        <div className="sub">Add every Gmail where bank alerts arrive. Emails are read straight from Gmail, only from your tracked bank senders, into Review.</div>
-        {[...(login ? [login] : []), ...db.gmailAccounts.filter((e) => e !== login)].map((e) => (
-          <div key={e} className="kv"><span>{e}{e === login ? ' (login)' : ''} · {states[e] === 'ok' ? 'ready' : 'sign in again'}</span>
-            {e !== login && <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, gmailAccounts: d.gmailAccounts.filter((x) => x !== e) }))}>✕</button>}
-          </div>
-        ))}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-          <button className="btn-small" disabled={busy || db.gmailAccounts.length >= 3} onClick={() => run(async () => { const r = await googleSignIn(true); if (r.email !== login && !db.gmailAccounts.includes(r.email)) ctx.update((d) => ({ ...d, gmailAccounts: [...d.gmailAccounts, r.email] })); setMsg(`Added ${r.email}.`); })}>+ Add Gmail account</button>
-          <button className="btn-small" disabled={busy} onClick={() => run(() => syncAll())}>Fetch new emails</button>
-          <button className="btn-small" disabled={busy} onClick={() => run(() => syncAll(365))}>Fetch last 12 months</button>
-        </div>
-        <div className="sub" style={{ marginTop: 8 }}>Google shows an "unverified app" screen the first time: tap Advanced, then Continue. This is a personal build, only approved test accounts can sign in. Google asks you to sign in again about once a week.</div>
       </div>
       {msg && <div className="notice" style={{ whiteSpace: 'pre-line' }}>{msg}</div>}
     </div>
@@ -436,49 +408,33 @@ export function GoogleScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => D
 
 export function MailStatusCard({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
   const [st, setSt] = useState<MailStatus | null>(null);
+  const [need, setNeed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [tick, setTick] = useState(0);
   const [loginNow, setLoginNow] = useState('');
-  useEffect(() => { getMailStatus().then(setSt); getLoginEmail().then((e) => setLoginNow(e || '')); }, [tick]);
-  const pending = [...db.txns, ...db.review].filter((t) => (t.origFrom || '').startsWith('Gmail notification')).length;
-  async function syncNow() {
-    setBusy(true); setMsg('');
+  useEffect(() => {
+    const f = () => { getMailStatus().then(setSt); getLoginEmail().then((e) => setLoginNow(e || '')); reconnectList().then(setNeed); };
+    f(); const t = setInterval(f, 5000); return () => clearInterval(t);
+  }, []);
+  const accts = [...new Set([...(loginNow ? [loginNow] : []), ...db.gmailAccounts])].filter((e) => e.includes('@'));
+  async function reconnect(add: boolean) {
+    setBusy(true);
     try {
-      const login = await getLoginEmail();
-      const accts = [...new Set([...(login ? [login] : []), ...db.gmailAccounts])];
-      if (!accts.length) { setMsg('No Google account is signed in yet. Sign in under Google account first.'); }
-      let found = 0, done = 0; const errs: string[] = [];
-      for (const a of accts) {
-        const r = await syncGmailAccount(db, a, 7);
-        if (r.error) errs.push(`${a}: ${r.error === 'SIGN_IN_NEEDED' ? 'sign in again' : r.error}`);
-        if (r.upgrades.length) update((d) => applyUpgrades(d, r.upgrades));
-        if (r.items.length) update((d) => ({ ...d, ...ingestFields(d, r.items), lastSync: new Date().toISOString(), lastSyncResult: `Gmail API: ${r.found} new` }));
-        found += r.found; done += r.upgrades.length;
-      }
-      if (accts.length) setMsg(errs.length ? `Problem: ${errs.join('; ')}` : `Done: ${found} new in Review, ${done} existing items completed with full details.`);
-    } catch (e: any) { setMsg(`Problem: ${String(e?.message || e).slice(0, 160)}`); }
-    setBusy(false); setTick((x) => x + 1);
+      if (add) { const r = await googleSignIn(true); if (r.email !== loginNow && !db.gmailAccounts.includes(r.email) && db.gmailAccounts.length < 3) update((d) => ({ ...d, gmailAccounts: [...d.gmailAccounts, r.email] })); } else await reconnectAccount();
+      window.dispatchEvent(new Event('et-gmail-now'));
+    } catch { /* cancelled */ }
+    setBusy(false);
   }
   return (
     <div className="card">
-      <div className="card-title">Email sync status</div>
-      <div className="sub">{st ? `Last email check: ${new Date(st.at).toLocaleString()}${st.note ? ' (' + st.note + ')' : ''}` : 'No email check has run yet.'}</div>
-      {[...new Set([...(loginNow ? [loginNow] : []), ...db.gmailAccounts, ...(st?.rows.map((r) => r.email) || [])])].filter((e) => e.includes('@')).map((e) => {
-        const r = st?.rows.find((x) => x.email === e);
-        return (
-          <div key={e} style={{ marginTop: 8, borderTop: '1px solid var(--border, #ddd)', paddingTop: 6 }}>
-            <div className="sub"><b>{e}</b>{e === loginNow ? ' (signed in)' : ''}</div>
-            {r ? <div className="sub">Gmail says this inbox is: {r.as || 'not checked yet'} · read {r.read}, {r.found} new, {r.completed} completed{r.error ? ` · Error: ${r.error}` : ''}</div> : <div className="sub">Not read yet. Tap Sync now.</div>}
-            {(r?.log || []).map((l, i) => <div key={i} className="sub" style={{ fontSize: 11 }}>• {l.f} | {l.s} → {l.v}</div>)}
-          </div>
-        );
+      <div className="card-title">Email</div>
+      {accts.length === 0 && <div className="sub">No Gmail connected yet.</div>}
+      {accts.map((e) => {
+        const bad = need.includes(e.toLowerCase());
+        return <div key={e} className="sub" style={{ marginTop: 4 }}>{bad ? '⚠' : '✓'} {e} · {bad ? 'needs reconnect' : 'checked automatically'}</div>;
       })}
-      <div className="sub" style={{ marginTop: 8 }}>The app reads only the Gmail account(s) listed here. Slice mail must arrive in one of them. Use "Add Gmail account" and choose the Gmail where bank mail arrives (ending 1657).</div>
-      <div className="sub" style={{ marginTop: 4 }}>{pending > 0 ? `${pending} item(s) were added from a Gmail notification (amount and bank sender are already in your list). The full email details are filled in when the email is read.` : 'No items are waiting for full email details.'}</div>
-      {msg && <div className="sub" style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{msg}</div>}
-      <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={syncNow}>{busy ? 'Checking…' : 'Sync now (last 7 days)'}</button>
-      <button className="btn-small" style={{ marginTop: 8, marginLeft: 6 }} disabled={busy || db.gmailAccounts.length >= 3} onClick={async () => { setBusy(true); try { const r = await googleSignIn(true); if (r.email !== loginNow && !db.gmailAccounts.includes(r.email)) update((d) => ({ ...d, gmailAccounts: [...d.gmailAccounts, r.email] })); setMsg(`Added ${r.email}. Tap Sync now.`); } catch (e: any) { setMsg(`Problem: ${String(e?.message || e).slice(0, 140)}`); } setBusy(false); setTick((x) => x + 1); }}>+ Add Gmail account</button>
+      {st && !need.length && <div className="sub" style={{ marginTop: 4 }}>Last check {new Date(st.at).toLocaleTimeString()}</div>}
+      {need.length > 0 && <button className="btn-primary" style={{ marginTop: 8 }} disabled={busy} onClick={() => reconnect(false)}>Reconnect Gmail</button>}
+      {db.gmailAccounts.length < 3 && <button className="link-danger" style={{ color: 'var(--muted)', marginTop: 6 }} disabled={busy} onClick={() => reconnect(true)}>+ Add another Gmail</button>}
     </div>
   );
 }

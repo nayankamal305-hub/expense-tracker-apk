@@ -128,19 +128,14 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
       <MailStatusCard db={db} update={ctx.update} />
       <IgnoredCard db={db} update={ctx.update} />
       <div className="card">
-        <div className="card-title">Status</div>
-        <div className="sub">Bank emails are read with your Google sign-in (Gmail, read only) and from Gmail notifications. No API key, no setup. Full email text: in Gmail select the email text, tap Expense Tracker (or Share, then Expense Tracker). App version 1.9.18 (build 33).</div>
-        <div className="sub" style={{ marginTop: 6 }}>Notification access: <b>{nAccess ? 'ON' : 'OFF'}</b></div>
-        {!nAccess && <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
-        {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Find "Expense Tracker" in the list and switch it on. If it is greyed out: App settings, three dots, "Allow restricted settings", then try again.</div>}
-        {!nAccess && <button className="btn-small btn-wide" onClick={() => SmsInbox.openAppSettings()}>Open App settings</button>}
-        <div className="sub" style={{ marginTop: 6 }}>Works for new bank emails and UPI app alerts from now on (Gmail must show notifications for your account).</div>
-        <div className="sub">{db.lastSyncResult ? `Last sync: ${db.lastSyncResult}` : 'Never synced yet.'}</div>
-        <button className="btn-primary" style={{ marginTop: 10 }} onClick={checkNow} disabled={busy}>{busy ? 'Checking…' : 'Check now'}</button>
+        <div className="sub">New bank emails and SMS are added automatically. Pull down on Home to refresh any time.</div>
+        <div className="sub" style={{ marginTop: 4 }}>{db.lastSyncResult ? `Last: ${db.lastSyncResult}` : 'Waiting for the first transaction.'}</div>
+        {!nAccess && <div className="sub" style={{ marginTop: 6 }}>Notification access is off, so UPI app alerts and Gmail notifications are missed.</div>}
+        {!nAccess && <button className="btn-primary" style={{ marginTop: 8 }} onClick={() => SmsInbox.openNotifSettings()}>Turn on notification access</button>}
       </div>
       <div className="card">
         <div className="card-title">Tracked email senders</div>
-        <div className="sub">Only emails from these bank domains are read. Nothing enters the ledger until you confirm it in Review.</div>
+        <div className="sub">Only emails from these bank domains are read.</div>
         {db.emailSenders.map((s) => (
           <div key={s} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '4px 0' }}>
             <span>{s}</span>
