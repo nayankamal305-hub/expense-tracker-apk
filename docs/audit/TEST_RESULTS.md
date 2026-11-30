@@ -68,3 +68,8 @@ A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebas
 - Browser run on a phone-size screen: new ledger entry, month-by-month interest, add to income, payment, mark settled, month start day 25 all pass.
 - Earlier browser tests (settings, export, accounts, lock, migration) still pass.
 - Not tested on a real phone.
+
+## v1.9.31 (build 44)
+- Receipts: photos are shrunk (longest side 1600 px, JPEG) and kept in the phone's own store with a small preview for lists. Old receipts are moved there on first start. Gallery with search, date, category and account filters, open, zoom, share, replace, delete. Browser test passes: 2 old receipts moved, main data stays small, previews about 3 KB, full photo about 120 KB.
+- Ledger: payments always clear interest first, then principal. Each payment is its own entry in the payment history. 90 unit checks pass.
+- Not tested on a real phone. Share sheet and camera need a real phone.

@@ -118,6 +118,7 @@ function LoanDetail({ loan, db, update, save, back, edit, remove }: { loan: Loan
             <input className="input" style={{ minWidth: 0, flex: 1 }} placeholder="Amount" inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ''))} />
             <input className="input" style={{ minWidth: 0, flex: 1 }} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
+          {Number(amt) > 0 && kind !== 'add' && (() => { const sp = splitPayment(loan, Math.round(Number(amt) * 100) / 100, date, kind); return <div className="sub">This payment: interest {fmtINR(sp.interest)} · principal {fmtINR(sp.principal)}</div>; })()}
           <button className="btn-primary" disabled={!(Number(amt) > 0)} onClick={pay}>Save</button>
           {msg && <div className="sub">{msg}</div>}
         </div>
@@ -145,10 +146,10 @@ function LoanDetail({ loan, db, update, save, back, edit, remove }: { loan: Loan
       </div>
       {loan.payments.length > 0 && (
         <div className="card">
-          <div className="card-title">Payments</div>
+          <div className="card-title">Payment history</div>
           {[...loan.payments].sort((a, b) => b.date.localeCompare(a.date)).map((p) => (
             <div key={p.id} className="kv" style={{ alignItems: 'center', gap: 8 }}>
-              <span style={{ flex: 1 }}>{p.date}<div className="sub">{p.added > 0 ? `More principal ${fmtINR(p.added)}` : `Interest ${fmtINR(p.interest)} · principal ${fmtINR(p.principal)}`}{p.note ? ` · ${p.note}` : ''}</div></span>
+              <span style={{ flex: 1 }}>{p.date}<div className="sub">{p.added > 0 ? `More principal ${fmtINR(p.added)}` : `Paid ${fmtINR(p.interest + p.principal)}: interest ${fmtINR(p.interest)} · principal ${fmtINR(p.principal)}`}{p.note ? ` · ${p.note}` : ''}</div></span>
               <button className="btn-small" onClick={() => save({ ...loan, payments: loan.payments.filter((x) => x.id !== p.id) })}>Delete</button>
             </div>
           ))}

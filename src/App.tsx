@@ -3,6 +3,8 @@ import { curSym, getCurrency } from './currency';
 import { CurrencyScreen } from './currencyScreen';
 import { AutoAccountsScreen } from './accountsScreen';
 import { LedgerScreen } from './ledgerScreen';
+import { ReceiptsScreen, pickReceipt, Thumb, ReceiptViewer } from './receiptsScreen';
+import { deleteReceipt, saveReceipt } from './receipts';
 import { catIcon, NewCategorySheet } from './cat';
 import { DB, Txn, SplitShare, SplitGroup } from './types';
 import {
@@ -110,6 +112,8 @@ export default function App() {
   }, [db]);
 
   const update = (fn: (db: DB) => DB) => setDb((prev) => fn(prev));
+  // move old picture-string receipts into the receipt store once (keeps the main data small and fast)
+  useEffect(() => { const old = db.txns.filter((t) => t.receipt && t.receipt.startsWith('data:')); if (!old.length) return; let on = true; (async () => { for (const t of old.slice(0, 5)) { try { const ref = await saveReceipt(t.receipt!); if (!on) return; setDb((p) => ({ ...p, txns: p.txns.map((x) => (x.id === t.id && x.receipt === t.receipt ? { ...x, receipt: ref } : x)) })); } catch { /* keep the old copy */ } } })(); return () => { on = false; }; }, [db.txns]);
 
   // Hardware back: close the top sheet/dialog, then a sub-screen, then go to Home; exit only from Home.
   useBack(screen !== null, () => setScreen(null));
@@ -314,6 +318,7 @@ export default function App() {
       {screen === 'sms' && <SmsScreen ctx={moreCtx} />}
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
+      {screen === 'receipts' && <ReceiptsScreen db={db} update={update} back={() => setScreen(null)} openTxn={(t) => { setScreen(null); setDetail(t); }} />}
       {screen === 'ledger' && <LedgerScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
@@ -393,6 +398,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   const [splits, setSplits] = useState<SplitShare[]>(editing?.splits || []);
   const [grp, setGrp] = useState<string | undefined>(editing?.grp);
   const [receipt, setReceipt] = useState<string | undefined>(editing?.receipt);
+  const [viewR, setViewR] = useState(false);
   useBack(true, close);
   const [repeat, setRepeat] = useState<'none' | 'monthly' | 'weekly' | 'yearly'>('none');
   const [msg, setMsg] = useState('');
@@ -425,8 +431,8 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   }
 
   async function attachReceipt() {
-    const url = await captureReceipt();
-    if (url) setReceipt(url);
+    const url = await pickReceipt();
+    if (url) { if (receipt && receipt !== editing?.receipt) deleteReceipt(receipt); setReceipt(url); }
     else setMsg('No photo chosen.');
   }
 
@@ -504,7 +510,8 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn-small" onClick={attachReceipt}>🧾 {receipt ? 'Change receipt photo' : 'Add receipt photo'}</button>
-          {receipt && <img src={receipt} alt="receipt" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8 }} />}
+          {receipt && <Thumb rec={receipt} size={44} onClick={() => setViewR(true)} />}
+          {receipt && <button className="btn-small" onClick={() => { if (receipt !== editing?.receipt) deleteReceipt(receipt); setReceipt(undefined); }}>Remove</button>}
         </div>
 
         {!editing && (
@@ -516,6 +523,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
           </select>
         )}
 
+        {viewR && receipt && <ReceiptViewer rec={receipt} title={merchant || "Receipt"} onClose={() => setViewR(false)} />}
         {msg && <div className="notice">{msg}</div>}
         <button className="btn-primary" style={{ marginTop: 10 }} onClick={save}>{editing ? 'Save changes' : 'Add transaction'}</button>
         <button className="btn-ghost" onClick={close}>Cancel</button>

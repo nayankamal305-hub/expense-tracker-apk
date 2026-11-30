@@ -9,6 +9,7 @@ import { pushPayment, phone10 } from './cloud';
 import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
+import { Thumb, ReceiptViewer } from './receiptsScreen';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
@@ -32,6 +33,7 @@ export function handleBack(): boolean {
 
 /* ---------- Transaction detail with the original SMS / email ---------- */
 export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat, update }: { update?: (fn: (d: DB) => DB) => void; setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[]) => void; applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
+  const [rv, setRv] = useState(false);
   useBack(true, close);
   const [pick, setPick] = useState(false);
   const [cat, setCatState] = useState(t.category);
@@ -87,6 +89,8 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
           <div className="card-title">{t.orig ? `Original ${t.source === 'email' ? 'email' : 'message'}` : 'Original text'}</div>
           {t.orig ? <div><div className="orig" style={{ whiteSpace: 'pre-line' }}>{shortDesc(t)}</div><button className="btn-small" style={{ marginTop: 6 }} onClick={() => setFull(!full)}>{full ? 'Hide original message' : 'Show original message'}</button>{full && <div className="sub" style={{ marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{cleanText(t.orig)}</div>}</div> : <div className="sub">No original text saved for this entry (added by hand, or imported before v1.4).</div>}
         </div>
+        {t.receipt && <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}><Thumb rec={t.receipt} size={56} onClick={() => setRv(true)} /><span className="sub">Receipt photo, tap to view and zoom</span></div>}
+        {rv && t.receipt && <ReceiptViewer rec={t.receipt} title={t.merchant} onClose={() => setRv(false)} />}
         <button className="btn-primary" onClick={() => { close(); edit(t); }}>Edit</button>
         <button className="btn-ghost" onClick={close}>Close</button>
       </div>
