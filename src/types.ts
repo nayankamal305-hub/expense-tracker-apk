@@ -114,6 +114,7 @@ export interface CustomCategory {
   color: string;
   icon?: string;
   budget?: number;
+  kind?: 'income'; // absent = an expense category
 }
 
 export interface LoanPayment { id: string; date: string; interest: number; principal: number; added: number; note?: string } // rupees in memory (integer paise on disk); added = extra principal lent / borrowed

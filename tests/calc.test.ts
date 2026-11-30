@@ -258,10 +258,13 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('parse: no name stays Bank credit', parseBankSMS(M.g)!.merchant, 'Bank credit');
   // the broken state: every income called "Cash" with category Refund
   const bad: any = { ...emptyDB(), txns: Object.keys(M).map((k) => mk(k, 'Cash', 'Refund')) };
-  const r1 = applyPayeeRename(bad, 'a', 'Cash', 'Pratham');
-  eq('rename Pratham income: only the same payer follows', r1.db.txns.filter((x: any) => x.merchant === 'Pratham').map((x: any) => x.id), ['d']);
-  t('rename: other payers untouched', ['b', 'c', 'e', 'f', 'g'].every((k) => r1.db.txns.find((x: any) => x.id === k)!.merchant === 'Cash'));
-  eq('rename: no rule for weak or new name saved', Object.keys(r1.db.nameRules || {}), ['prathamkumar']);
+  const good: any = { ...emptyDB(), txns: [mk('a', 'Pratham Kumar', 'Other Income'), mk('b', 'Rahul Sharma', 'Other Income'), mk('c', 'Priya Singh', 'Other Income'), mk('d', 'Pratham Kumar', 'Other Income'), mk('e', 'Refund', 'Refund'), mk('f', 'Salary', 'Salary'), mk('g', 'Bank credit', 'Other Income')] };
+  const r1 = applyPayeeRename(good, 'a', 'Pratham Kumar', 'Pratham');
+  eq('rename Pratham income: only the same name follows', r1.db.txns.filter((x: any) => x.merchant === 'Pratham').map((x: any) => x.id), ['d']);
+  t('rename: other names untouched', ['b', 'c', 'e', 'f', 'g'].every((k, i) => r1.db.txns.find((x: any) => x.id === k)!.merchant === ['Rahul Sharma', 'Priya Singh', 'Refund', 'Salary', 'Bank credit'][i]));
+  const r0 = applyPayeeRename(bad, 'a', 'Cash', 'Pratham');
+  eq('renaming a shared "Cash" title changes nothing else', r0.others, 0);
+  eq('rule saved only for the exact payer', Object.keys(r1.db.nameRules || {}).sort(), ['pratham kumar'.replace(/ /g, '')].sort());
   const r2 = applyPayeeCategory(bad, 'c', 'Priya Singh', 'income', 'Business', learnRule);
   eq('category on one payer: only that payer', r2.db.txns.filter((x: any) => x.category === 'Business').map((x: any) => x.id), ['c']);
   eq('no income rule learned', r2.db.rules.length, 0);

@@ -132,10 +132,14 @@ export function extractMerchant(text: string, credit: boolean): string {
   return n;
 }
 function extractMerchantRaw(text: string, credit: boolean): string {
-  const t = text.replace(/\s+/g, ' ');
+  // the sign-off and footer of an email ('Best, Team slice ... help@slice.bank.in') never names a payer
+  const t = text.replace(/\s+/g, ' ').replace(/\s*(?:\bBest,|\bWarm regards\b|\bRegards,|\bTo talk to us\b|\bDigital safety tips\b|\bDo not share\b|\bNever share\b).*$/i, '');
   const ok = (n: string) => n.length >= 2 && !NOISE.test(n.split(' ')[0]) && !/^\d+$/.test(n);
   let m: RegExpMatchArray | null;
   if (credit && /payment[^.]{0,30}received[^.]{0,40}credit card|credit card[^.]{0,40}payment[^.]{0,20}received/i.test(t)) return 'Credit card payment';
+  // labelled line of an alert email: 'To NAME RRN ...' / 'From NAME RRN ...'
+  m = t.match(/(?:^|[\s.])From\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s+(?:RRN|UTR|Ref|UPI Ref|Txn|Transaction ID|Reference)\b/);
+  if (credit && m) { const n = cleanName(m[1]); if (ok(n)) return /^(?:npci|bhim)\b/i.test(n) ? n.toUpperCase().replace(/^NPCI BHIM$/, 'NPCI BHIM') : titleCase(n); }
   // UPI/P2M/123456789012/PAYEE NAME   or   UPI-123456789012-PAYEE  or  Info: UPI/CR/123/NAME
   m = t.match(/\bUPI[\/-](?:P2[AM]|CR|DR|MOB)?[\/-]?\s*\d{6,}\s*[\/-]\s*([A-Za-z][A-Za-z0-9 .&'_]{1,40}?)(?=\s*[-\/]|\s*$|\s{2,}|\.\s)/i);
   if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
@@ -152,7 +156,7 @@ function extractMerchantRaw(text: string, credit: boolean): string {
   m = t.match(/(?:^|[\s.])(?:To|Merchant|Payee|Beneficiary|Paid to|Sent to)\s*:?\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s+(?:RRN|UTR|Ref|UPI Ref|Txn|Transaction ID|Reference)\b/);
   if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
   // to/from VPA handle@bank NAME     (HDFC style)
-  m = t.match(/\b(?:to|from|by)\s+(?:VPA\s+)?([A-Za-z0-9._-]+@[A-Za-z0-9.]+)\s*(?:\(([^)]{2,40})\)|([A-Za-z][A-Za-z .&'-]{1,40}?)(?=\s+(?:on|dated?|ref|upi|via|txn|rrn|utr|\.|,|$)|\s*[.,]|$))?/i);
+  m = t.match(/\b(?:to|from|by)\s+(?:VPA\s+)?([A-Za-z0-9._-]+@[A-Za-z0-9]+(?!\.[A-Za-z0-9]))\s*(?:\(([^)]{2,40})\)|([A-Za-z][A-Za-z .&'-]{1,40}?)(?=\s+(?:on|dated?|ref|upi|via|txn|rrn|utr|\.|,|$)|\s*[.,]|$))?/i);
   if (m) {
     const nm = cleanName(m[2] || m[3] || '');
     if (ok(nm)) return titleCase(nm);

@@ -1,46 +1,52 @@
-import { DB, Txn } from './types';
+import { DB } from './types';
 import { parseBankSMS } from './parse';
-import { strictIds, WEAK_NAME, payeeKey } from './dedupe';
+import { WEAK_NAME, nameKey } from './dedupe';
 
-export interface Fix { toKind?: 'transfer'; id: string; from: string; fromCat: string; to: string; toCat: string; why: string; amount: number; date: string }
+export interface Fix { toKind?: 'transfer' | 'income' | 'expense'; id: string; from: string; fromCat: string; to: string; toCat: string; why: string; amount: number; date: string }
 
-/** Income rows whose name or category does not match what their own saved message says, because one edit was applied to many. Nothing is changed here: it only lists proposals. */
+const weak = (n: string) => WEAK_NAME.test(n.trim()) || /^bank (debit|credit)$/i.test(n.trim());
+
+/** Rows whose name, category or direction does not match their own saved SMS / email, e.g. because one edit was once applied to many rows or an older parser read the footer. Nothing is changed here: it only lists proposals. */
 export function findIncomeFixes(db: DB): Fix[] {
-  const inc = db.txns.filter((t) => t.kind === 'income' && t.orig && (t.source === 'sms' || t.source === 'email'));
-  const parsed = new Map<string, { merchant: string; category: string } | null>();
-  for (const t of inc) { const p = parseBankSMS(t.orig!); parsed.set(t.id, p && p.kind === 'income' ? { merchant: p.merchant, category: p.category } : null); }
-  // a name shared by incomes whose messages name different payers = one edit that hit all of them
-  const byName = new Map<string, Txn[]>();
-  for (const t of inc) { const k = t.merchant.trim().toLowerCase(); (byName.get(k) || byName.set(k, []).get(k)!).push(t); }
+  const rows = db.txns.filter((t) => t.orig && (t.source === 'sms' || t.source === 'email'));
+  const parsed = new Map<string, ReturnType<typeof parseBankSMS>>();
+  for (const t of rows) { let p: ReturnType<typeof parseBankSMS> = null; try { p = parseBankSMS(t.orig!); } catch { /* skip */ } parsed.set(t.id, p); }
+  // one name shared by rows whose own messages name different parties = one edit that hit all of them
+  const groups = new Map<string, string[]>();
+  for (const t of rows) { const k = t.kind + '|' + nameKey(t.merchant); (groups.get(k) || groups.set(k, []).get(k)!).push(t.id); }
   const bulk = new Set<string>();
-  for (const [, list] of byName) {
-    const payers = new Set<string>(); let weak = 0;
-    for (const t of list) { const s = strictIds(t)[0]; if (s) payers.add(s); else weak++; }
-    if (list.length >= 2 && (payers.size >= 2 || (payers.size >= 1 && weak >= 1 && !payers.has(payeeKey(list[0].merchant))))) list.forEach((t) => bulk.add(t.id));
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    const names = new Set(ids.map((id) => { const p = parsed.get(id); return p ? nameKey(p.merchant) : ''; }));
+    if (names.size >= 2) ids.forEach((id) => bulk.add(id));
   }
   const out: Fix[] = [];
-  // own-account moves saved as income/expense: the alert names the user themselves (or says own account)
-  for (const t of db.txns) {
-    if (t.kind === 'transfer' || !t.orig || !(t.source === 'sms' || t.source === 'email')) continue;
-    let p: ReturnType<typeof parseBankSMS> = null; try { p = parseBankSMS(t.orig); } catch { /* skip */ }
-    if (p && p.transfer) out.push({ id: t.id, from: t.merchant, fromCat: t.category, to: t.merchant, toCat: 'Transfer', toKind: 'transfer', amount: t.amount, date: t.date, why: 'money moved between your own accounts, not income or spending' });
-  }
-  const moved = new Set(out.map((f) => f.id));
-  for (const t of inc) {
-    const p = parsed.get(t.id); if (!p || moved.has(t.id)) continue;
-    const nameBad = bulk.has(t.id) && p.merchant.trim().toLowerCase() !== t.merchant.trim().toLowerCase();
-    const refundBad = t.category === 'Refund' && p.category !== 'Refund';
+  for (const t of rows) {
+    const p = parsed.get(t.id); if (!p) continue;
+    const wantKind: 'transfer' | 'income' | 'expense' = p.transfer ? 'transfer' : p.kind;
+    const kindBad = t.kind !== wantKind && t.kind !== 'transfer';
+    const sameName = nameKey(p.merchant) === nameKey(t.merchant);
+    const parsedWeakOverSpecific = weak(p.merchant) && !weak(t.merchant);
+    const nameBad = !sameName && !(parsedWeakOverSpecific && !bulk.has(t.id)) && (!t.renamed || bulk.has(t.id));
+    const refundBad = t.kind === 'income' && t.category === 'Refund' && p.category !== 'Refund';
     const catBad = bulk.has(t.id) && t.category !== p.category && t.category !== 'Salary';
-    if (!nameBad && !refundBad && !catBad) continue;
+    if (!kindBad && !nameBad && !refundBad && !catBad) continue;
     const toName = nameBad ? p.merchant : t.merchant;
-    out.push({ id: t.id, from: t.merchant, fromCat: t.category, to: toName, toCat: p.category, amount: t.amount, date: t.date, why: nameBad ? 'name does not match the message' : 'category says Refund but the message does not' });
+    const keepCat = !!t.userCat && !kindBad && !bulk.has(t.id) && !refundBad;
+    const toCat = keepCat ? t.category : p.category;
+    const why = kindBad ? (wantKind === 'transfer' ? 'money moved between your own accounts, not income or spending' : `the message says ${wantKind === 'income' ? 'received' : 'paid'}, but it is saved as ${t.kind}`) : nameBad ? 'name does not match the message' : 'category does not match the message';
+    out.push({ id: t.id, from: t.merchant, fromCat: t.category, to: toName, toCat, amount: t.amount, date: t.date, why, toKind: kindBad ? wantKind : undefined });
   }
   return out;
 }
 
 export function applyIncomeFixes(db: DB, fixes: Fix[]): DB {
   const m = new Map(fixes.map((f) => [f.id, f]));
-  const wrong = new Set(fixes.filter((f) => !f.toKind).map((f) => f.from.trim().toLowerCase()));
-  const rules = db.nameRules ? Object.fromEntries(Object.entries(db.nameRules).filter(([k, v]) => !(wrong.has(String(v).trim().toLowerCase()) || WEAK_NAME.test(k)))) : db.nameRules;
-  return { ...db, nameRules: rules, txns: db.txns.map((t) => { const f = m.get(t.id); return f ? { ...t, merchant: f.to, category: f.toCat, kind: f.toKind || t.kind, renamed: f.toKind ? t.renamed : false, userCat: f.toKind ? true : false } : t; }) };
+  const wrong = new Set(fixes.filter((f) => nameKey(f.from) !== nameKey(f.to)).map((f) => nameKey(f.from)));
+  const rules = db.nameRules ? Object.fromEntries(Object.entries(db.nameRules).filter(([k, v]) => !(wrong.has(nameKey(String(v))) || WEAK_NAME.test(k)))) : db.nameRules;
+  return { ...db, nameRules: rules, txns: db.txns.map((t) => {
+    const f = m.get(t.id); if (!f) return t;
+    const renamedName = nameKey(f.from) !== nameKey(f.to);
+    return { ...t, merchant: f.to, category: f.toCat, kind: f.toKind || t.kind, renamed: renamedName ? false : t.renamed, userCat: f.toKind === 'transfer' };
+  }) };
 }

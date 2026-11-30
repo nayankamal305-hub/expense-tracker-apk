@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
-import { cleanText, cmpNewest, allCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf } from './store';
+import { cleanText, cmpNewest, allCategories, incomeCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf } from './store';
 import { shortDesc } from './parse';
 import { CatIcon, NewCategorySheet } from './cat';
 import { pushPayment, phone10 } from './cloud';
@@ -52,14 +52,14 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
           <div className="card">
             <div className="card-title">Category</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {(t.kind === 'income' ? INCOME_CATEGORIES.map((n) => ({ name: n, color: '#86e8b8' })) : allCategories(db)).map((c) => (
+              {(t.kind === 'income' ? incomeCategories(db).map((n) => ({ name: n, color: categoryColor(db, n) })) : allCategories(db)).map((c) => (
                 <button key={c.name} className={cat === c.name ? 'chip seg-on' : 'chip'} style={cat === c.name ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => { setCatState(c.name); setCat(t, c.name); }}>
                   <CatIcon db={db} name={c.name} size={20} /> {c.name}
                 </button>
               ))}
               {update && <button className="chip" onClick={() => setNewCat(true)}>➕ New</button>}
             </div>
-            {newCat && update && <NewCategorySheet db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => { setCatState(n); setCat(t, n); }} />}
+            {newCat && update && <NewCategorySheet kind={t.kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => { setCatState(n); setCat(t, n); }} />}
           </div>
         )}
         {!(t.splits && t.splits.length) && t.kind === 'expense' && applyGroup && (

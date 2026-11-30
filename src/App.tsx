@@ -21,7 +21,7 @@ import {
   dayLabel,
   fmtINR,
   ruleCategory,
-  allCategories,
+  allCategories, categoriesFor,
   categoryColor,
   learnRule,
   timeOf,
@@ -416,16 +416,14 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   const [newCat, setNewCat] = useState(false);
 
   const cats = useMemo(() => {
-    const base = kind === 'transfer' ? ['Transfer'] : kind === 'income'
-      ? ['Salary', 'Business', 'Interest', 'Refund', 'Other Income']
-      : allCategories(db).map((c) => c.name);
-    return base;
+    const l = categoriesFor(db, kind);
+    return editing && editing.kind === kind && !l.includes(editing.category) ? [editing.category, ...l] : l;
   }, [kind, db]);
 
   // Merchant rule pre-fill
   useEffect(() => {
     if (!editing && merchant.trim()) {
-      const rc = ruleCategory(db, merchant);
+      const rc = ruleCategory(db, merchant, kind);
       if (rc && cats.includes(rc)) setCategory(rc);
     }
   }, [merchant]);
@@ -509,7 +507,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
           {cats.map((c) => <option key={c} value={c}>{catIcon(db, c)} {c}</option>)}
           <option value="__new">➕ New category…</option>
         </select>
-        {newCat && <NewCategorySheet db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => setCategory(n)} />}
+        {newCat && <NewCategorySheet kind={kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => setCategory(n)} />}
         <div className="sub" style={{ margin: '-4px 0 8px' }}>Remembered: {merchant.trim() || 'this shop'} will always go under {category} from now on.</div>
         <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         <div style={{ display: 'flex', gap: 6 }}>
@@ -584,7 +582,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
       kind: item.kind,
       amount: item.amount,
       merchant: item.merchant,
-      category: cats[item.id] || ruleCategory(db, item.merchant) || item.category,
+      category: cats[item.id] || ruleCategory(db, item.merchant, item.kind) || item.category,
       date: item.date,
       time: item.time,
       orig: item.orig,
@@ -610,7 +608,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
           <div className="empty">Review queue is empty.</div>
         ) : (
           <>
-            {newCatFor && <NewCategorySheet db={db} update={update} close={() => setNewCatFor(null)} onCreated={(n) => { const r = db.review.find((x) => x.id === newCatFor); if (r) { setCats((c) => { const m = { ...c, [r.id]: n }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) m[o.id] = n; return m; }); onCat(r.id, r.merchant, r.kind, n); } }} />}
+            {newCatFor && <NewCategorySheet kind={db.review.find((x) => x.id === newCatFor)?.kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCatFor(null)} onCreated={(n) => { const r = db.review.find((x) => x.id === newCatFor); if (r) { setCats((c) => { const m = { ...c, [r.id]: n }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) m[o.id] = n; return m; }); onCat(r.id, r.merchant, r.kind, n); } }} />}
             <button className="btn-primary" onClick={confirmAll}>Confirm all ({db.review.length})</button>
             <div style={{ maxHeight: '55vh', overflowY: 'auto', marginTop: 10 }}>
               {[...db.review].sort(cmpReviewNewest).slice(0, 60).map((r) => (
@@ -622,8 +620,8 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant) || r.category} onChange={(e) => { if (e.target.value === '__new') { setNewCatFor(r.id); return; } setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
-                      {['Food & Dining', 'Groceries', 'Transport', 'Fuel', 'Shopping', 'Entertainment', 'Bills & Utilities', 'Health', 'Education', 'Travel', 'Personal', 'Other', 'Salary', 'Business', 'Interest', 'Refund', 'Other Income', ...db.customCategories.map((c) => c.name)].map((c) => (
+                    <select className="input" style={{ flex: 1 }} value={cats[r.id] || ruleCategory(db, r.merchant, r.kind) || r.category} onChange={(e) => { if (e.target.value === '__new') { setNewCatFor(r.id); return; } setCats((c) => { const n = { ...c, [r.id]: e.target.value }; for (const o of db.review) if (o.id !== r.id && o.kind === r.kind && payeeKey(o.merchant) && payeeKey(o.merchant) === payeeKey(r.merchant)) n[o.id] = e.target.value; return n; }); onCat(r.id, r.merchant, r.kind, e.target.value); }}>
+                      {(() => { const base = categoriesFor(db, r.kind); const cur = cats[r.id] || ruleCategory(db, r.merchant, r.kind) || r.category; return base.includes(cur) ? base : [cur, ...base]; })().map((c) => (
                         <option key={c} value={c}>{catIcon(db, c)} {c}</option>
                       ))}
                       <option value="__new">➕ New category…</option>

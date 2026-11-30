@@ -63,7 +63,7 @@ export function emptyDB(): DB {
 
 import { formatMoney } from './currency';
 import { reparseSaved } from './parse';
-import { WEAK_NAME, acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
+import { nameKey, WEAK_NAME, acceptAllDetected, dedupeList, isDup, payeeKey, markSeen, nameForItem, mergeBackup, senderAllowed } from './dedupe';
 import { setCurrency, getCurrency } from './currency';
 import { setTheme, getTheme } from './theme';
 import { getSettings, setSettings } from './settings';
@@ -231,30 +231,37 @@ export function saveDB(db: DB): void {
 }
 
 export function allCategories(db: DB): { name: string; color: string }[] {
-  const custom: { name: string; color: string }[] = db.customCategories.map((c) => ({
+  const custom: { name: string; color: string }[] = db.customCategories.filter((c) => c.kind !== 'income').map((c) => ({
     name: c.name,
     color: c.color,
   }));
   return [...DEFAULT_CATEGORIES, ...custom];
 }
 
+/** Income categories: the built-in ones plus the ones the user added while on an income. */
+export function incomeCategories(db: DB): string[] {
+  return [...INCOME_CATEGORIES, ...db.customCategories.filter((c) => c.kind === 'income' && !INCOME_CATEGORIES.includes(c.name)).map((c) => c.name)];
+}
+export function categoriesFor(db: DB, kind: string): string[] {
+  return kind === 'income' ? incomeCategories(db) : kind === 'transfer' ? ['Transfer'] : allCategories(db).map((c) => c.name);
+}
 export function categoryColor(db: DB, name: string): string {
-  const found = allCategories(db).find((c) => c.name === name);
+  const found = allCategories(db).find((c) => c.name === name) || db.customCategories.find((c) => c.name === name);
   if (found) return found.color;
   if (INCOME_CATEGORIES.includes(name)) return '#2ed573';
   return '#8395a7';
 }
 
-export function isIncomeCategory(name: string): boolean {
-  return INCOME_CATEGORIES.includes(name);
+export function isIncomeCategory(name: string, db?: DB): boolean {
+  return INCOME_CATEGORIES.includes(name) || !!db?.customCategories.some((c) => c.kind === 'income' && c.name === name);
 }
 
-/** Apply merchant auto-categorise rule (case-insensitive substring). */
-export function ruleCategory(db: DB, merchant: string): string | null {
-  const m = merchant.toLowerCase();
-  for (const r of db.rules) {
-    if (r.merchant && ((r.merchant.length >= 4 && m.includes(r.merchant.toLowerCase())) || m === r.merchant.toLowerCase() || (payeeKey(r.merchant) && payeeKey(r.merchant) === payeeKey(merchant)))) return r.category;
-  }
+/** Remembered category for this exact name (same name only, never a part of another name). Rules belong to expenses. */
+export function ruleCategory(db: DB, merchant: string, kind: string = 'expense'): string | null {
+  if (kind !== 'expense') return null;
+  const m = nameKey(merchant);
+  if (!m) return null;
+  for (const r of db.rules) if (r.merchant && nameKey(r.merchant) === m) return r.category;
   return null;
 }
 

@@ -238,6 +238,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   const [catSel, setCatSel] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [showCatForm, setShowCatForm] = useState(false);
+  const [showIncCatForm, setShowIncCatForm] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#ff9f43');
   const [newCatBudget, setNewCatBudget] = useState('');
@@ -312,7 +313,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
     return { ...b, spent, scaled, pct: scaled > 0 ? Math.round((spent / scaled) * 100) : 0 };
   });
   const customBudgets = db.customCategories
-    .filter((c) => c.budget)
+    .filter((c) => c.budget && c.kind !== 'income')
     .map((c) => {
       const spent = tx.filter((t) => t.category === c.name).reduce((a, t) => a + t.amount, 0);
       const scaled = (c.budget || 0) * months;
@@ -496,11 +497,13 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         {db.customCategories.length === 0 && <div className="sub">No custom categories yet.</div>}
         {db.customCategories.map((c: CustomCategory) => (
           <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '4px 0' }}>
-            <span><CatIcon db={db} name={c.name} size={22} /> {c.name}{c.budget ? ` · ${curSym()}${c.budget}/mo` : ''}</span>
+            <span><CatIcon db={db} name={c.name} size={22} /> {c.name}{c.kind === 'income' ? ' · income' : ''}{c.budget ? ` · ${curSym()}${c.budget}/mo` : ''}</span>
             <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, customCategories: d.customCategories.filter((x) => x.name !== c.name) }))}>✕</button>
           </div>
         ))}
         <button className="btn-small" style={{ marginTop: 8 }} onClick={() => setShowCatForm(true)}>+ Add custom category</button>
+        <button className="btn-small" style={{ marginTop: 8, marginLeft: 8 }} onClick={() => setShowIncCatForm(true)}>+ Add income category</button>
+        {showIncCatForm && <NewCategorySheet kind="income" db={db} update={ctx.update} close={() => setShowIncCatForm(false)} onCreated={() => {}} />}
         {showCatForm && <NewCategorySheet db={db} update={ctx.update} close={() => setShowCatForm(false)} onCreated={() => {}} />}
       </div>
     </div>
@@ -737,7 +740,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.39 (build 52). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.41 (build 54). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

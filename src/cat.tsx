@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { curSym } from './currency';
 import { DB } from './types';
-import { allCategories, categoryColor } from './store';
+import { allCategories, incomeCategories, categoryColor } from './store';
 
 /* Free icons: the phone's own emoji set. No paid assets, no downloads. */
 const ICONS: [RegExp, string][] = [
@@ -30,7 +30,7 @@ export function CatIcon({ db, name, size = 28 }: { db: DB; name: string; size?: 
   );
 }
 
-export function NewCategorySheet({ db, update, close, onCreated }: { db: DB; update: (fn: (d: DB) => DB) => void; close: () => void; onCreated: (name: string) => void }) {
+export function NewCategorySheet({ db, update, close, onCreated, kind = 'expense' }: { kind?: 'expense' | 'income'; db: DB; update: (fn: (d: DB) => DB) => void; close: () => void; onCreated: (name: string) => void }) {
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('🏷️');
   const [color, setColor] = useState('#7c8cff');
@@ -39,14 +39,15 @@ export function NewCategorySheet({ db, update, close, onCreated }: { db: DB; upd
   function add() {
     const n = name.trim().slice(0, 30);
     if (!n) { setMsg('Type a name.'); return; }
-    if (allCategories(db).some((c) => c.name.toLowerCase() === n.toLowerCase())) { setMsg('That category already exists.'); return; }
-    update((d) => ({ ...d, customCategories: [...d.customCategories, { name: n, color, icon, ...(parseFloat(budget) > 0 ? { budget: parseFloat(budget) } : {}) }] }));
+    const taken = kind === 'income' ? incomeCategories(db) : allCategories(db).map((c) => c.name);
+    if (taken.some((c) => c.toLowerCase() === n.toLowerCase())) { setMsg('That category already exists.'); return; }
+    update((d) => ({ ...d, customCategories: [...d.customCategories, { name: n, color, icon, ...(kind === 'income' ? { kind: 'income' as const } : parseFloat(budget) > 0 ? { budget: parseFloat(budget) } : {}) }] }));
     onCreated(n); close();
   }
   return (
     <div className="sheet-backdrop" style={{ zIndex: 200 }} onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-title">New category</div>
+        <div className="sheet-title">{kind === 'income' ? 'New income category' : 'New category'}</div>
         <input className="input" placeholder="Category name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         <div className="sub" style={{ margin: '8px 0 4px' }}>Icon</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -57,7 +58,7 @@ export function NewCategorySheet({ db, update, close, onCreated }: { db: DB; upd
           <span className="sub">Colour for charts</span>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="cat-icon" style={{ width: 30, height: 30, fontSize: 17, background: color + '33', borderColor: color + '88' }}>{icon}</span>{name.trim() || 'Preview'}</span>
         </div>
-        <input className="input" style={{ marginTop: 8 }} placeholder={`Monthly budget ${curSym()} (optional)`} inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} />
+        {kind !== 'income' && <input className="input" style={{ marginTop: 8 }} placeholder={`Monthly budget ${curSym()} (optional)`} inputMode="numeric" value={budget} onChange={(e) => setBudget(e.target.value)} />}
         {msg && <div className="notice" style={{ marginTop: 8 }}>{msg}</div>}
         <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={add}>Add category</button>
         <button className="btn-small" style={{ marginTop: 8 }} onClick={close}>Cancel</button>
