@@ -131,13 +131,6 @@ function loadLegacy(): DB {
       localStorage.setItem('fix_names_v198', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
-    // Name rules used to be re-applied to every saved row on each start: one rename of "Help" renamed every income with that name after a restart.
-    // Rules now apply only to NEW alerts, and only if the user chose "rename all". Old rules came from the old bulk behaviour: dropped once.
-    if (!localStorage.getItem('name_rules_reset_v1942')) {
-      out.nameRules = {};
-      localStorage.setItem('name_rules_reset_v1942', '1');
-      localStorage.setItem(KEY, JSON.stringify(out));
-    }
     if (!localStorage.getItem('review_auto_v1915')) {
       // no confirm step any more: what waits in Review goes into the ledger (flagged duplicates are dropped)
       const keep = out.review.filter((r: any) => !r.duplicate && !out.txns.some((t: any) => isDup(t, r)));
