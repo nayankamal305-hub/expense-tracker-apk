@@ -102,3 +102,19 @@ jobs:
           gh release create "$TAG" android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/ExpenseTracker.apk android/app/build/outputs/apk/release/ExpenseTracker-apk.zip android/app/build/outputs/apk/release/ExpenseTracker-v*.apk android/app/build/outputs/apk/release/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mirror the same signed APK on the apk-mirror branch (CDN-friendly links)
+        run: |
+          D=android/app/build/outputs/apk/release
+          VN=$(grep -m1 versionName android/app/build.gradle | sed 's/[^0-9.]//g')
+          rm -rf /tmp/mir && mkdir /tmp/mir && cp $D/ExpenseTracker.apk $D/sha256.txt /tmp/mir/
+          cd /tmp/mir && git init -q -b apk-mirror
+          git config user.name "github-actions" && git config user.email "actions@users.noreply.github.com"
+          git add . && git commit -qm "APK v$VN build ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" apk-mirror
+          SHA=$(git rev-parse HEAD)
+          echo "Mirror (pinned, never stale): https://cdn.jsdelivr.net/gh/${{ github.repository }}@$SHA/ExpenseTracker.apk"
+          echo "Mirror (raw): https://raw.githubusercontent.com/${{ github.repository }}/$SHA/ExpenseTracker.apk"
+          gh release edit "test-build-${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one. Mirror: https://cdn.jsdelivr.net/gh/${{ github.repository }}@$SHA/ExpenseTracker.apk"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
