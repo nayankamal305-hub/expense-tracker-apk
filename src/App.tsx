@@ -3,6 +3,8 @@ import { curSym, getCurrency } from './currency';
 import { CurrencyScreen } from './currencyScreen';
 import { AutoAccountsScreen } from './accountsScreen';
 import { LedgerScreen } from './ledgerScreen';
+import { FamilyScreen } from './familyScreen';
+import { syncShared, flushOutbox } from './familyApi';
 import { scheduleLoanReminders, registerLoanTap } from './loanRemind';
 import { ReceiptsScreen, pickReceipt, Thumb, ReceiptViewer } from './receiptsScreen';
 import { deleteReceipt, saveReceipt } from './receipts';
@@ -125,6 +127,9 @@ export default function App() {
     return () => { h?.remove(); };
   }, []);
 
+  // family groups: send my new / changed / deleted expenses a moment after each change (only the difference), and retry the queue
+  useEffect(() => { const t = setTimeout(() => { syncShared(db).catch(() => {}); }, 4000); return () => clearTimeout(t); }, [db.txns]);
+  useEffect(() => { const f = () => { flushOutbox().catch(() => {}); }; window.addEventListener('online', f); return () => window.removeEventListener('online', f); }, []);
   useEffect(() => { registerTrackerActions((fn) => setDb(fn)); registerLoanTap(() => { setScreen('ledger'); setDueFocus(true); }); }, []);
   const [dueFocus, setDueFocus] = useState(false);
   useEffect(() => { scheduleLoanReminders(db.loans || []); }, [JSON.stringify((db.loans || []).map((l) => [l.id, l.remind, l.settledOn, l.payments.length, l.principal, l.rate, l.start]))]);
@@ -322,6 +327,7 @@ export default function App() {
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
       {screen === 'receipts' && <ReceiptsScreen db={db} update={update} back={() => setScreen(null)} openTxn={(t) => { setScreen(null); setDetail(t); }} />}
+      {screen === 'family' && <FamilyScreen db={db} back={() => setScreen(null)} />}
       {screen === 'ledger' && <LedgerScreen db={db} update={update} showDue={dueFocus} back={() => { setScreen(null); setDueFocus(false); }} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}

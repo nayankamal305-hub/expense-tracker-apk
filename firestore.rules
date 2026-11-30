@@ -81,7 +81,8 @@ service cloud.firestore {
       match /tx/{t} {
         allow read: if fMember(fid);
         allow create: if fMember(fid) && request.resource.data.by == request.auth.uid && fMe(fid).canAdd == true;
-        allow update, delete: if fMember(fid) && (resource.data.by == request.auth.uid || fAdmin(fid));
+        allow update: if fMember(fid) && request.resource.data.by == resource.data.by && fMe(fid).canAdd == true && (resource.data.by == request.auth.uid || fAdmin(fid));
+        allow delete: if fMember(fid) && (resource.data.by == request.auth.uid || fAdmin(fid));
       }
     }
 

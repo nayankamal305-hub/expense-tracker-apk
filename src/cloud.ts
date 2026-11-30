@@ -5,7 +5,7 @@ import { uid, timeOf } from './store';
 /* Friend sync: Firebase (free Spark plan). The key below is a public client key by design; access is controlled by the Firestore rules. */
 const API_KEY = 'AIzaSyAma0gxsn3TDGrq1ubCZN7femnckCTLb3I';
 const PROJECT = 'expensetracker-516218';
-const FS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+export const FS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 const PREF_FB = 'fb_session_v1';
 const PREF_JOINED = 'joined_groups_v1';
 
@@ -20,7 +20,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 async function readPref<T>(k: string, d: T): Promise<T> { try { const r = await Preferences.get({ key: k }); return r.value ? JSON.parse(r.value) : d; } catch { return d; } }
 async function writePref(k: string, v: unknown) { await Preferences.set({ key: k, value: JSON.stringify(v) }); }
 
-async function jfetch(url: string, init?: RequestInit): Promise<any> {
+export async function jfetch(url: string, init?: RequestInit): Promise<any> {
   const r = await fetch(url, init);
   const txt = await r.text();
   let j: any = null; try { j = txt ? JSON.parse(txt) : null; } catch { /* ignore */ }
@@ -57,7 +57,7 @@ export async function cloudSession(interactive = true): Promise<Session> {
 }
 
 /* ---- Firestore REST helpers ---- */
-function enc(v: any): any {
+export function enc(v: any): any {
   if (v === null || v === undefined) return { nullValue: null };
   if (typeof v === 'string') return { stringValue: v };
   if (typeof v === 'boolean') return { booleanValue: v };
@@ -65,7 +65,7 @@ function enc(v: any): any {
   if (Array.isArray(v)) return { arrayValue: { values: v.map(enc) } };
   return { mapValue: { fields: Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, enc(x)])) } };
 }
-function dec(v: any): any {
+export function dec(v: any): any {
   if ('stringValue' in v) return v.stringValue;
   if ('integerValue' in v) return Number(v.integerValue);
   if ('doubleValue' in v) return v.doubleValue;
@@ -74,7 +74,7 @@ function dec(v: any): any {
   if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)]));
   return null;
 }
-const decDoc = (d: any): any => ({ id: String(d.name).split('/').pop() as string, ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, x]) => [k, dec(x)])) });
+export const decDoc = (d: any): any => ({ id: String(d.name).split('/').pop() as string, ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, x]) => [k, dec(x)])) });
 
 async function fs(method: string, path: string, body?: any): Promise<any> {
   const s = await cloudSession(false);
