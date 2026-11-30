@@ -107,10 +107,10 @@ export default function App() {
   dbRef.current = db;
   // one-time, after the first screen is drawn: names of saved SMS / emails are re-read with the "text before RRN" rule (hand-edited names stay). Undo is offered.
   useEffect(() => {
-    if (localStorage.getItem('names_rederive_v1949')) return;
+    if (localStorage.getItem('names_rederive_v1950')) return;
     const id = setTimeout(() => {
       const { changes } = rederiveNames(dbRef.current);
-      try { localStorage.setItem('names_rederive_v1949', '1'); } catch { /* ignore */ }
+      try { localStorage.setItem('names_rederive_v1950', '1'); } catch { /* ignore */ }
       if (!changes.length) return;
       const to = new Map(changes.map((c) => [c.id, c])); const prev = new Map(changes.map((c) => [c.id, c]));
       update((d) => ({ ...d, txns: d.txns.map((t) => (to.has(t.id) ? (to.get(t.id)!.toTransfer ? { ...t, merchant: to.get(t.id)!.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: to.get(t.id)!.to }) : t)) }));

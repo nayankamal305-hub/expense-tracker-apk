@@ -55,16 +55,26 @@ export function applyIncomeFixes(db: DB, fixes: Fix[]): DB {
 
 /** Every saved SMS / email row (expense and income) gets the name between "From"/"To" and RRN, unless the user typed that name himself. Cheap: one small match per row. */
 export interface Rederived { id: string; prev: string; to: string; prevKind: string; prevCat: string; toTransfer: boolean }
-export function rederiveNames(db: DB): { changes: Rederived[] } {
-  const changes: Rederived[] = [];
+const srcText = (t: { orig?: string; raw?: string }) => t.orig || t.raw || ''; // older rows may have only the flattened copy of the message
+export interface Unreadable { noMessage: number; noName: number; sample: string[] }
+/** Every saved row that has its alert text gets the name before RRN / Ref / UTR, unless he typed that name himself. Rows it cannot read are counted by reason. */
+export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unreadable } {
+  const changes: Rederived[] = []; const un: Unreadable = { noMessage: 0, noName: 0, sample: [] };
+  const generic = /^(n?p?c?i?\s?bhim|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash)$/i;
   for (const t of db.txns) {
-    if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) continue;
-    if (t.renamed && !nameKey(t.orig).includes(nameKey(t.merchant))) continue; // typed by hand (not a piece of the alert): stays
-    const n = nameBeforeRrn(t.orig);
-    if (!n) continue;
-    const toTransfer = isOwnLoose(n) && t.kind !== 'transfer'; // the name before RRN is the user: own-account move, counted in neither expense nor income
+    if (t.source === 'manual' || (t.kind as string) === 'transfer') continue;
+    const text = srcText(t);
+    if (!text) { if (generic.test(t.merchant.trim())) un.noMessage++; continue; }
+    if (t.renamed && !nameKey(text).includes(nameKey(t.merchant))) continue; // typed by hand (not a piece of the alert): stays
+    const n = nameBeforeRrn(text);
+    if (!n) { if (generic.test(t.merchant.trim())) { un.noName++; if (un.sample.length < 3) un.sample.push(t.merchant + ' ' + t.date); } continue; }
+    const toTransfer = isOwnLoose(n) && t.kind !== 'transfer';
     if (nameKey(n) === nameKey(t.merchant) && !toTransfer) continue;
     changes.push({ id: t.id, prev: t.merchant, to: n, prevKind: t.kind, prevCat: t.category, toTransfer });
   }
-  return { changes };
+  return { changes, unreadable: un };
+}
+export function applyRederived(db: DB, changes: Rederived[]): DB {
+  const to = new Map(changes.map((c) => [c.id, c]));
+  return { ...db, txns: db.txns.map((t) => { const c = to.get(t.id); if (!c) return t; return c.toTransfer ? { ...t, merchant: c.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: c.to }; }) };
 }
