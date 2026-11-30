@@ -179,8 +179,14 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
   let as = '';
   try {
     try { as = (await api(token, 'https://gmail.googleapis.com/gmail/v1/users/me/profile')).emailAddress || ''; } catch (e: any) { if (String(e?.message) === 'TOKEN_EXPIRED') throw e; as = 'no Gmail access: ' + String(e?.message || e).slice(0, 90); }
-    const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 300 : 100}`);
-    const ids: string[] = (list.messages || []).map((m: any) => m.id);
+    const ids: string[] = [];
+    let page = '';
+    for (let pg = 0; pg < (days ? 4 : 1); pg++) {
+      const list = await api(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(q)}&maxResults=${days ? 200 : 100}${page ? '&pageToken=' + page : ''}`);
+      for (const m of list.messages || []) ids.push(m.id);
+      page = list.nextPageToken || '';
+      if (!page) break;
+    }
     const known: { amount: number; date: string; merchant: string; raw?: string }[] = [...db.txns, ...db.review];
     for (const id of ids) {
       try {
@@ -196,7 +202,9 @@ export async function syncGmailAccount(db: DB, email: string, days?: number): Pr
         const ts = Number(msg.internalDate) || Date.now();
         p.date = receivedDate(p.date, ts, `${subj}. ${text}`);
         const cand = toReviewItem(p, 'email', db.txns, { time: timeOf(ts), orig: `${subj}\n\n${text}`.slice(0, 6000), origFrom: `Email · ${email}` });
-        const dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
+        let dupOf: any = ([...db.txns, ...db.review, ...items] as any[]).find((k) => k.raw === cand.raw || isDup(k, cand as any));
+        // older items saved without their email text (or from a cut-off notification): match by amount + day and complete them
+        if (!dupOf) dupOf = ([...db.txns, ...db.review] as any[]).find((k) => k.id && k.source !== 'manual' && (!k.orig || (k.origFrom || '').startsWith('Gmail notification')) && k.kind === cand.kind && Math.abs(k.amount - cand.amount) < 0.01 && Math.abs(Date.parse(k.date) - Date.parse(cand.date)) <= 86400000);
         if (dupOf) {
           // already captured (SMS / notification / earlier read): complete it with the real email when that is fuller
           if (dupOf.id && !upgrades.some((u) => u.id === dupOf.id) && richness(cand as any) > richness(dupOf) + 20 && dupOf.source !== 'manual') { note('completed an existing item with full details'); upgrades.push({ id: dupOf.id, orig: cand.orig || '', origFrom: cand.origFrom || '', merchant: p.merchant, category: p.category }); } else note('skipped: same payment already in the app (' + (dupOf.source || 'saved') + ')');

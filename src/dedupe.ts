@@ -1,4 +1,4 @@
-import { detailText } from './parse';
+import { detailText, extractMerchant } from './parse';
 
 export interface DupItem {
   id?: string;
@@ -94,6 +94,22 @@ export function dedupeList<T extends DupItem & { id: string; category?: string }
   return { items: keep.length === items.length ? items : items.filter((x) => ids.has(x.id)).map((x) => keep.find((k) => k.id === x.id)!), removed };
 }
 
+const flatOf = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Every name an item is known by: its shown name AND the receiver named in its original SMS / email text (old items have older, different names). */
+export function identities(t: { merchant: string; orig?: string; kind?: string }, extra: string[] = []): string[] {
+  const out = new Set<string>();
+  for (const n of [t.merchant, ...extra]) { const k = payeeKey(n); if (k) out.add(k); }
+  if (t.orig) { try { const m = extractMerchant(t.orig, t.kind === 'income'); const k = payeeKey(m); if (k) out.add(k); } catch { /* ignore */ } }
+  return [...out];
+}
+function keysMatch(a: string[], b: string[]): boolean {
+  for (const x of a) for (const y of b) {
+    if (x === y) return true;
+    const s = x.length <= y.length ? x : y, l = x.length <= y.length ? y : x;
+    if (s.length >= 5 && l.startsWith(s)) return true;
+  }
+  return false;
+}
 /** Normalised payee key for "same receiver" matching; '' when the payee is too generic to match on. */
 export function payeeKey(m: string): string {
   if (!m || GENERIC.test(m.trim())) return '';
@@ -113,10 +129,12 @@ export interface CatChange { list: 'txns' | 'review'; id: string; prev: string }
 export function applyPayeeCategory<D extends { txns: any[]; review: any[]; rules: any[] }>(db: D, srcId: string, merchant: string, kind: string, category: string, learn: (d: D, m: string, c: string) => D): { db: D; changes: CatChange[]; others: number } {
   const changes: CatChange[] = [];
   const pk = payeeKey(merchant);
-  const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const hit = (t: any) => t.id === srcId || (t.kind === kind && samePayee(t.merchant, merchant)) ||
+  const src: any = [...db.txns, ...db.review].find((t: any) => t.id === srcId);
+  const srcIds = identities({ merchant, orig: src?.orig, kind }, src ? [src.merchant] : []);
+  const flat = flatOf;
+  const hit = (t: any) => t.id === srcId || (t.kind === kind && keysMatch(identities(t), srcIds)) ||
     // items titled differently ("Bank debit", email vs SMS): the saved original text still names the payee
-    (pk.length >= 5 && flat(t.orig || t.note || '').includes(flat(pk)));
+    (t.kind === kind && pk.length >= 5 && flat(t.orig || t.note || '').includes(flat(pk)));
   const mapList = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
     if (!hit(t) || t.category === category) return t;
     changes.push({ list, id: t.id, prev: t.category });
@@ -169,6 +187,11 @@ export function nameFor(rules: Record<string, string> | undefined, merchant: str
   for (const rk of Object.keys(rules)) if (samePayee(rk, merchant)) return rules[rk];
   return null;
 }
+export function nameForItem(rules: Record<string, string> | undefined, t: { merchant: string; orig?: string; kind?: string }): string | null {
+  if (!rules) return null;
+  for (const k of identities(t)) { if (rules[k]) return rules[k]; for (const rk of Object.keys(rules)) if (rk.length >= 5 && k.length >= 5 && (k.startsWith(rk) || rk.startsWith(k))) return rules[rk]; }
+  return null;
+}
 export interface NameChange { list: 'txns' | 'review'; id: string; prev: string; prevRenamed?: boolean }
 /** The user renamed one item of a receiver: every item of that receiver gets the new name, and future ones too. */
 export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, srcId: string, oldName: string, newName: string): { db: D; changes: NameChange[]; others: number } {
@@ -176,13 +199,16 @@ export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRul
   const ok = payeeKey(oldName);
   if (!ok || !newName.trim() || payeeKey(newName) === ok && newName === oldName) return { db, changes, others: 0 };
   const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const hit = (t: any) => t.id !== srcId && t.merchant !== newName && (samePayee(t.merchant, oldName) || (ok.length >= 5 && flat(t.orig || '').includes(flat(ok)) && (!payeeKey(t.merchant) || !t.renamed)));
+  const src: any = [...db.txns, ...db.review].find((t: any) => t.id === srcId);
+  const srcIds = identities({ merchant: oldName, orig: src?.orig, kind: src?.kind }, src ? [src.merchant] : []);
+  const hit = (t: any) => t.id !== srcId && t.merchant !== newName && (keysMatch(identities(t), srcIds) || (ok.length >= 5 && flat(t.orig || '').includes(flat(ok)) && (!payeeKey(t.merchant) || !t.renamed)));
   const map = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
     if (!hit(t)) return t;
     changes.push({ list, id: t.id, prev: t.merchant, prevRenamed: t.renamed });
     return { ...t, merchant: newName.trim(), renamed: true };
   });
-  const rules = { ...(db.nameRules || {}), [ok]: newName.trim() };
+  const rules = { ...(db.nameRules || {}) };
+  for (const k of srcIds) rules[k] = newName.trim();
   const nk = payeeKey(newName); if (nk) rules[nk] = newName.trim();
   return { db: { ...db, txns: map('txns'), review: map('review'), nameRules: rules }, changes, others: changes.length };
 }
@@ -192,7 +218,7 @@ export function undoRename<D extends { txns: any[]; review: any[]; nameRules?: R
   return { ...db, txns: db.txns.map(fix), review: db.review.map(fix), nameRules: rules };
 }
 export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[]; nameRules?: Record<string, string> }>(d: D, items: any[]): { review: any[]; seen: string[] } {
-  const f = freshItems(d, items).map((i) => { const n = nameFor(d.nameRules, i.merchant); return n ? { ...i, merchant: n, renamed: true } : i; });
+  const f = freshItems(d, items).map((i) => { const n = nameForItem(d.nameRules, i); return n ? { ...i, merchant: n, renamed: true } : i; });
   return { review: [...f, ...d.review], seen: markSeen(d.seen, f) };
 }
 /** Restore = merge: by transaction id, then by payment identity. Never appends the same payment again. */

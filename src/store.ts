@@ -67,7 +67,8 @@ export function emptyDB(): DB {
 }
 
 import { reparseSaved } from './parse';
-import { dedupeList, isDup, payeeKey, markSeen } from './dedupe';
+import { dedupeList, isDup, payeeKey, markSeen, nameForItem } from './dedupe';
+import { parseBankSMS, guessCategory as guessCategoryOf } from './parse';
 export function loadDB(): DB {
   try {
     const raw = localStorage.getItem(KEY);
@@ -101,6 +102,27 @@ export function loadDB(): DB {
       out.review = out.review.map((t) => reparseSaved(t).item);
       localStorage.setItem('fix_names_v197', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
+    }
+    if (!localStorage.getItem('fix_names_v198')) {
+      // whole history: re-read the receiver from every saved SMS / email text with the current parser; keep names the user typed
+      const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const fixOne = <T extends { kind: any; merchant: string; category: string; orig?: string; source?: string; renamed?: boolean }>(t: T): T => {
+        if (t.source === 'manual' || t.renamed || !t.orig || (t.source !== 'sms' && t.source !== 'email')) return t;
+        const p = parseBankSMS(t.orig);
+        if (!p || !p.merchant || /^bank (debit|credit)$/i.test(p.merchant) || p.merchant === t.merchant) return t;
+        const fromText = flat(t.orig).includes(flat(t.merchant)) || /^bank (debit|credit)$/i.test(t.merchant);
+        if (!fromText) return { ...t, renamed: true }; // not taken from the message: the user typed it
+        const wasGuess = t.category === guessCategoryOf(t.merchant, t.kind) || t.category === 'Other' || t.category === 'Other Income';
+        return { ...t, merchant: p.merchant, category: wasGuess ? p.category : t.category };
+      };
+      out.txns = out.txns.map(fixOne);
+      out.review = out.review.map(fixOne);
+      localStorage.setItem('fix_names_v198', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
+    if (out.nameRules && Object.keys(out.nameRules).length) {
+      const ap = <T extends { merchant: string; orig?: string; kind?: any; renamed?: boolean }>(t: T): T => { if (t.renamed) return t; const n = nameForItem(out.nameRules, t); return n && n !== t.merchant ? { ...t, merchant: n, renamed: true } : t; };
+      out.txns = out.txns.map(ap); out.review = out.review.map(ap);
     }
     if (!localStorage.getItem('seen_v195')) {
       out.txns = dedupeList(out.txns).items;
