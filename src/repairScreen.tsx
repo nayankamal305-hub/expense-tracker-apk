@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DB } from './types';
 import { fmtINR } from './store';
 import { findIncomeFixes, applyIncomeFixes } from './repairLogic';
 
 export function RepairScreen({ db, update, back }: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void }) {
-  const fixes = useMemo(() => findIncomeFixes(db), []);
+  const [fixes, setFixes] = useState<ReturnType<typeof findIncomeFixes> | null>(null);
+  useEffect(() => { const id = setTimeout(() => setFixes(findIncomeFixes(db)), 40); return () => clearTimeout(id); }, []); // screen opens at once, the check runs right after
   const [off, setOff] = useState<Set<string>>(new Set());
   const [done, setDone] = useState('');
+  if (!fixes) return <div className="screen"><button className="back-btn" onClick={back}>‹ Back</button><div className="greet">Repair names and transfers</div><div className="sub">Checking your saved messages…</div></div>;
   const chosen = fixes.filter((f) => !off.has(f.id));
   return (
     <div className="screen">

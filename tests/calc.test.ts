@@ -318,6 +318,16 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('rrn full name: dots and ampersand', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom M.S. Rao & Sons (Pune)\nRRN 1000000034\nBest,\nTeam slice'))?.slice(0, 3), ['income', 52, 'M.S. Rao & Sons (Pune)']);
   eq('rrn full name: ALL CAPS long', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom SRI VENKATESWARA AGRO INDUSTRIES\nRRN 1000000035\nBest,\nTeam slice'))?.slice(0, 3), ['income', 52, 'Sri Venkateswara Agro Industries']);
   eq('rrn full name: From on a separate line', g(cleanText('₹52 credited to your slice account\n\nHi Kamal,\n\n₹52 credited to your slice account xx0000 via UPI.\nFrom\nSri Venkateswara Agro Industries\nRRN 1000000036\nBest,\nTeam slice'))?.slice(0, 3), ['income', 52, 'Sri Venkateswara Agro Industries']);
+  eq('rrn expense: To NAME', g(cleanText('₹196 debited from your slice account\n\nHi Kamal,\n\n₹196 debited from your slice account xx9457 via UPI.\nTo Sri Venkateswara Agro Industries Pvt. Ltd.\nRRN 1000000041\nTransaction date 30-Nov-26\nBest,\nTeam slice'))?.slice(0, 3), ['expense', 196, 'Sri Venkateswara Agro Industries Pvt. Ltd.']);
+  eq('rrn expense: BHIM stays', g(cleanText('₹196 debited from your slice account\n\nHi Kamal,\n\n₹196 debited from your slice account xx9457 via UPI.\nTo BHIM\nRRN 1000000042\nTransaction date 30-Nov-26\nBest,\nTeam slice'))?.slice(0, 3), ['expense', 196, 'BHIM']);
+  eq('rrn expense: two-line To name', g(cleanText('₹196 debited from your slice account\n\nHi Kamal,\n\n₹196 debited from your slice account xx9457 via UPI.\nTo Shree Ganesh\nGeneral Stores\nRRN 1000000043\nTransaction date 30-Nov-26\nBest,\nTeam slice'))?.slice(0, 3), ['expense', 196, 'Shree Ganesh General Stores']);
+  setOwnNames(['Kamal Nayan']);
+  t('own name Kamal before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal\nRRN 1000000051'))?.transfer === true);
+  t('own name NAYAN before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom NAYAN\nRRN 1000000051'))?.transfer === true);
+  t('own name Kamal Nayan before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Nayan\nRRN 1000000051'))?.transfer === true);
+  t('own name KAMAL NAYAN before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom KAMAL NAYAN\nRRN 1000000051'))?.transfer === true);
+  t('another Kamal Sharma is not own', !parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Sharma\nRRN 1000000052'))?.transfer);
+  setOwnNames([]);
 }
 
 {

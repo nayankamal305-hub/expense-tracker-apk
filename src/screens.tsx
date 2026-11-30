@@ -123,7 +123,7 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
       <button className="icon-btn" onClick={(e) => { e.stopPropagation(); onDelete(t.id); }} aria-label="Delete">✕</button>
     </div>
   );
-});
+}, (a, b) => a.t === b.t && a.db.customCategories === b.db.customCategories); // rows redraw only when their own transaction (or the category list) changes
 
 /* ---------- Home ---------- */
 
@@ -740,7 +740,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.46 (build 59). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.47 (build 60). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

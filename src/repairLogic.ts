@@ -1,5 +1,5 @@
 import { DB } from './types';
-import { parseBankSMS } from './parse';
+import { parseBankSMS, nameBeforeRrn, isOwnLoose } from './parse';
 import { WEAK_NAME, nameKey } from './dedupe';
 
 export interface Fix { toKind?: 'transfer' | 'income' | 'expense'; id: string; from: string; fromCat: string; to: string; toCat: string; why: string; amount: number; date: string }
@@ -50,4 +50,19 @@ export function applyIncomeFixes(db: DB, fixes: Fix[]): DB {
     const renamedName = nameKey(f.from) !== nameKey(f.to);
     return { ...t, merchant: f.to, category: f.toCat, kind: f.toKind || t.kind, renamed: renamedName ? false : t.renamed, userCat: f.toKind === 'transfer' };
   }) };
+}
+
+/** Every saved SMS / email row (expense and income) gets the name between "From"/"To" and RRN, unless the user typed that name himself. Cheap: one small match per row. */
+export interface Rederived { id: string; prev: string; to: string; prevKind: string; prevCat: string; toTransfer: boolean }
+export function rederiveNames(db: DB): { changes: Rederived[] } {
+  const changes: Rederived[] = [];
+  for (const t of db.txns) {
+    if (t.renamed || !t.orig || (t.source !== 'sms' && t.source !== 'email')) continue;
+    const n = nameBeforeRrn(t.orig);
+    if (!n) continue;
+    const toTransfer = isOwnLoose(n) && t.kind !== 'transfer'; // the name before RRN is the user: own-account move, counted in neither expense nor income
+    if (nameKey(n) === nameKey(t.merchant) && !toTransfer) continue;
+    changes.push({ id: t.id, prev: t.merchant, to: n, prevKind: t.kind, prevCat: t.category, toTransfer });
+  }
+  return { changes };
 }

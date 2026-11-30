@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { rederiveNames } from './repairLogic';
+// rarely used screens load only when opened: smaller start-up work and less memory
+const CurrencyScreen = lazy(() => import('./currencyScreen').then((m) => ({ default: m.CurrencyScreen })));
+const AutoAccountsScreen = lazy(() => import('./accountsScreen').then((m) => ({ default: m.AutoAccountsScreen })));
+const LedgerScreen = lazy(() => import('./ledgerScreen').then((m) => ({ default: m.LedgerScreen })));
+const FamilyScreen = lazy(() => import('./familyScreen').then((m) => ({ default: m.FamilyScreen })));
+const RepairScreen = lazy(() => import('./repairScreen').then((m) => ({ default: m.RepairScreen })));
+const ExportScreen = lazy(() => import('./exportScreen').then((m) => ({ default: m.ExportScreen })));
+const SettingsScreen = lazy(() => import('./settingsScreen').then((m) => ({ default: m.SettingsScreen })));
 import { curSym, getCurrency } from './currency';
-import { CurrencyScreen } from './currencyScreen';
-import { AutoAccountsScreen } from './accountsScreen';
-import { LedgerScreen } from './ledgerScreen';
-import { FamilyScreen } from './familyScreen';
-import { RepairScreen } from './repairScreen';
 import { syncShared, flushOutbox } from './familyApi';
 import { scheduleLoanReminders, registerLoanTap } from './loanRemind';
 import { ReceiptsScreen, pickReceipt, Thumb, ReceiptViewer } from './receiptsScreen';
@@ -31,8 +35,6 @@ import { guessCategory, shortDesc } from './parse';
 import { payeeKey, isDup, ingestFields, applyPayeeRename, undoRename, NameChange, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { LockSettings } from './lock';
-import { ExportScreen } from './exportScreen';
-import { SettingsScreen } from './settingsScreen';
 import { getSettings } from './settings';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
@@ -103,12 +105,25 @@ export default function App() {
   const [waNames, setWaNames] = useState<string[]>([]);
   const dbRef = useRef(db);
   dbRef.current = db;
+  // one-time, after the first screen is drawn: names of saved SMS / emails are re-read with the "text before RRN" rule (hand-edited names stay). Undo is offered.
+  useEffect(() => {
+    if (localStorage.getItem('names_rederive_v1946')) return;
+    const id = setTimeout(() => {
+      const { changes } = rederiveNames(dbRef.current);
+      try { localStorage.setItem('names_rederive_v1946', '1'); } catch { /* ignore */ }
+      if (!changes.length) return;
+      const to = new Map(changes.map((c) => [c.id, c])); const prev = new Map(changes.map((c) => [c.id, c]));
+      update((d) => ({ ...d, txns: d.txns.map((t) => (to.has(t.id) && !t.renamed ? (to.get(t.id)!.toTransfer ? { ...t, merchant: to.get(t.id)!.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: to.get(t.id)!.to }) : t)) }));
+      showToast({ text: `Re-read ${changes.length} names from your alerts (text before RRN)${changes.some((c) => c.toTransfer) ? `, ${changes.filter((c) => c.toTransfer).length} own-account moves set to Transfer` : ''}.`, revert: () => { update((d) => ({ ...d, txns: d.txns.map((t) => (prev.has(t.id) ? { ...t, merchant: prev.get(t.id)!.prev, kind: prev.get(t.id)!.prevKind as any, category: prev.get(t.id)!.prevCat, renamed: true } : t)) })); setCatToast(null); } }, 15000);
+    }, 1500);
+    return () => clearTimeout(id);
+  }, []);
 
   // Daily auto-backup trigger: when the app opens and a day has passed since the last backup,
   // remind on the Backup screen (true background sync comes in the final build).
   useEffect(() => {
     // save shortly after the last change (less CPU and battery), and always when the app goes to the background
-    const t = setTimeout(() => saveDB(db), 250);
+    const t = setTimeout(() => saveDB(db), 600);
     const flush = () => saveDB(dbRef.current);
     const vis = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', vis);
@@ -289,7 +304,7 @@ export default function App() {
     editTxn: (t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); },
     openDetail: (t) => setDetail(t),
     deleteTxn: (id) => {
-      const gone = db.txns.find((t) => t.id === id);
+      const gone = dbRef.current.txns.find((t) => t.id === id);
       if (!gone) return;
       update((d) => ({ ...d, txns: d.txns.filter((t) => t.id !== id) }));
       if (gone.grp) dropTxn(db, gone);
@@ -329,6 +344,7 @@ export default function App() {
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
       {screen === 'receipts' && <ReceiptsScreen db={db} update={update} back={() => setScreen(null)} openTxn={(t) => { setScreen(null); setDetail(t); }} />}
+      <Suspense fallback={<div className="screen"><div className="sub">Loading…</div></div>}>
       {screen === 'repair' && <RepairScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'family' && <FamilyScreen db={db} back={() => setScreen(null)} />}
       {screen === 'ledger' && <LedgerScreen db={db} update={update} showDue={dueFocus} back={() => { setScreen(null); setDueFocus(false); }} />}
@@ -337,6 +353,7 @@ export default function App() {
       {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}
       {screen === 'export' && <ExportScreen db={db} back={() => setScreen(null)} />}
       {screen === 'settings' && <SettingsScreen back={() => setScreen(null)} go={(k) => setScreen(k)} />}
+      </Suspense>
       {screen === 'backup' && <BackupScreen ctx={moreCtx} />}
       {screen === 'rules' && <RulesScreen ctx={moreCtx} />}
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}

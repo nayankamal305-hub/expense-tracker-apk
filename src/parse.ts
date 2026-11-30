@@ -37,7 +37,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   if (/\b(?:txn|transaction|payment|transfer|upi)\b[^.]{0,40}\b(?:failed|declined|unsuccessful|rejected|not (?:successful|completed))\b/i.test(text)) return null;
   const kind = detectKind(text);
   const isCredit = kind === 'income';
-  const rrnName = isCredit ? nameBeforeRrn(body) : '';
+  const rrnName = nameBeforeRrn(body);
   const merchant = (rrnName || extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text, body) : 'Bank debit');
 
   // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
@@ -55,7 +55,7 @@ export function parseBankSMS(body: string): ParsedTxn | null {
     }
   }
 
-  const transfer = isOwnTransfer(merchant, text);
+  const transfer = isOwnTransfer(merchant, text) || (!!rrnName && isOwnLoose(rrnName));
   return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, rrnName ? 100 : 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
 }
 
@@ -65,10 +65,10 @@ export function nameBeforeRrn(raw: string): string {
   const rm = text.match(/\bRRN\b\s*:?\s*\d/i);
   if (!rm || rm.index === undefined) return '';
   const before = text.slice(0, rm.index);
-  const bad = /\b(?:credited|debited|account|a\/c|via UPI|Transaction|Hi|Dear)\b|[₹@]|\b(?:rs|inr)\.?\s*\d/i;
+  const bad = /\b\d{1,2}[-\/][A-Za-z0-9]{1,3}[-\/]\d{2,4}\b|\b(?:credited|debited|account|a\/c|via UPI|Transaction|Hi|Dear)\b|[₹@]|\b(?:rs|inr)\.?\s*\d/i;
   let name = '';
   // everything between the last "From" and RRN, line breaks collapsed, whole and untruncated
-  let last = -1, fl = 0; const re = /\b(?:From|FROM)\b[ \t]*:?[ \t]*/g; let fm: RegExpExecArray | null;
+  let last = -1, fl = 0; const re = /\b(?:From|FROM|To|TO)\b[ \t]*:?[ \t]*/g; let fm: RegExpExecArray | null;
   while ((fm = re.exec(before))) { last = fm.index; fl = fm[0].length; }
   if (last >= 0) { const cand = before.slice(last + fl).replace(/\s+/g, ' ').trim(); if (cand && !bad.test(cand)) name = cand; }
   if (!name) { // no From: the line right before RRN (or the text before RRN on its own line)
@@ -92,6 +92,12 @@ function ownNames(): string[] {
   return out;
 }
 const toks = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+/** Loose own-name check for the name written before RRN: Kamal, Nayan, Kamal Nayan, KAMAL NAYAN (every word of the name is one of the words of the user's own name). */
+export function isOwnLoose(name: string): boolean {
+  const m = toks(name); if (!m.length) return false;
+  const own = new Set<string>(); for (const n of ownNames()) for (const w of toks(n)) own.add(w);
+  return m.every((w) => own.has(w));
+}
 /** True when the other side is the user: their own name (profile name) or the alert says own account / self transfer. */
 export function isOwnTransfer(merchant: string, text: string): boolean {
   if (/\b(?:own|self|same)\s+(?:a\/c|account|bank)\b|\bself[- ]transfer\b|\bto self\b/i.test(text)) return true;
