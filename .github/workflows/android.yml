@@ -25,6 +25,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Calculation tests
+        run: npm test
+
       - name: Build web app
         run: npm run build
 
@@ -58,44 +61,44 @@ jobs:
           echo "KS_FILE=$RUNNER_TEMP/expense.jks" >> "$GITHUB_ENV"
           echo "KS_PASS=${{ secrets.EXPENSE_KS_PASS }}" >> "$GITHUB_ENV"
 
-      - name: Build debug APK (signed with the stable key)
+      - name: Build release APK (signed with the stable key)
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Re-sign with v1 + v2 + v3 (same stable key, widest installer compatibility)
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
-          cd android/app/build/outputs/apk/debug
-          $BT/apksigner sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" --ks-key-alias expense --key-pass "pass:$KS_PASS" --min-sdk-version 23 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out signed.apk app-debug.apk
-          mv signed.apk app-debug.apk
+          cd android/app/build/outputs/apk/release
+          $BT/apksigner sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" --ks-key-alias expense --key-pass "pass:$KS_PASS" --min-sdk-version 23 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out signed.apk app-release.apk
+          mv signed.apk app-release.apk
 
       - name: Verify the APK (signature schemes, manifest)
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
           echo "build-tools: $BT"
-          $BT/apksigner verify -v --print-certs android/app/build/outputs/apk/debug/app-debug.apk | head -12
-          $BT/aapt dump badging android/app/build/outputs/apk/debug/app-debug.apk | grep -E "^package|sdkVersion|targetSdk"
-          unzip -tq android/app/build/outputs/apk/debug/app-debug.apk
+          $BT/apksigner verify -v --print-certs android/app/build/outputs/apk/release/app-release.apk | head -12
+          $BT/aapt dump badging android/app/build/outputs/apk/release/app-release.apk | grep -E "^package|sdkVersion|targetSdk"
+          unzip -tq android/app/build/outputs/apk/release/app-release.apk
 
       - name: Alternate downloads (named APK, zipped APK, checksum)
         run: |
-          cd android/app/build/outputs/apk/debug
+          cd android/app/build/outputs/apk/release
           VN=$(grep -m1 versionName $GITHUB_WORKSPACE/android/app/build.gradle | sed 's/[^0-9.]//g')
-          cp app-debug.apk ExpenseTracker.apk
-          cp app-debug.apk "ExpenseTracker-v$VN.apk"
+          cp app-release.apk ExpenseTracker.apk
+          cp app-release.apk "ExpenseTracker-v$VN.apk"
           zip -q ExpenseTracker-apk.zip ExpenseTracker.apk
-          sha256sum app-debug.apk | cut -d' ' -f1 > sha256.txt
+          sha256sum app-release.apk | cut -d' ' -f1 > sha256.txt
           ls -l
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: app-release
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Publish test release with APK
         run: |
           TAG="test-build-${{ github.run_number }}"
-          gh release create "$TAG" android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/ExpenseTracker.apk android/app/build/outputs/apk/debug/ExpenseTracker-apk.zip android/app/build/outputs/apk/debug/ExpenseTracker-v*.apk android/app/build/outputs/apk/debug/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
+          gh release create "$TAG" android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/ExpenseTracker.apk android/app/build/outputs/apk/release/ExpenseTracker-apk.zip android/app/build/outputs/apk/release/ExpenseTracker-v*.apk android/app/build/outputs/apk/release/sha256.txt --title "Test build ${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

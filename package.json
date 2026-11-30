@@ -10,6 +10,7 @@
     "test": "esbuild tests/calc.test.ts --bundle --platform=node --outfile=/tmp/calc.test.cjs --log-level=error --banner:js=\"globalThis.document={documentElement:{setAttribute(){}},querySelector(){return null}};globalThis.localStorage={getItem(){return null},setItem(){}};globalThis.window={dispatchEvent(){},addEventListener(){}};globalThis.Event=class{};\" && node /tmp/calc.test.cjs"
   },
   "dependencies": {
+    "@aparajita/capacitor-biometric-auth": "^10.0.0",
     "@capacitor/android": "8.6.0",
     "@capacitor/app": "^8.0.0",
     "@capacitor/camera": "^8.0.0",

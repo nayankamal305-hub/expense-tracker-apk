@@ -272,3 +272,17 @@ button { -webkit-user-select: none; user-select: none; touch-action: manipulatio
 .bottom-nav button:active { transform: scale(.92); transition: transform .08s; }
 .bottom-nav button.nav-add { max-width: none; border-radius: 50%; padding: 0; }
 .menu-item:active, .txn-row:active, .chip:active, .btn-small:active, .btn-primary:active, .icon-btn:active { opacity: .85; }
+
+/* v1.9.28 app lock */
+.lock-screen { position: fixed; inset: 0; z-index: 99999; background: #13161b; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)) 24px max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px)); overflow-y: auto; }
+[data-theme="light"] .lock-screen { background: #f6f8f4; color: #111; }
+.lock-title { font-size: 18px; font-weight: 800; margin: 8px 0; }
+.lock-dots { display: flex; gap: 12px; margin: 10px 0 4px; }
+.lock-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #c8f542; display: block; }
+.lock-dots i.on { background: #c8f542; }
+.lock-msg { min-height: 20px; font-size: 13px; color: #ff6b6b; margin-bottom: 6px; }
+.lock-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; }
+.lock-pad button { height: 60px; border-radius: 30px; border: 1px solid #2c2c2c; background: #1c1c1c; color: #fff; font-size: 22px; font-weight: 700; }
+[data-theme="light"] .lock-pad button { background: #fff; color: #111; border-color: #ddd; }
+.lock-link { background: none; border: none; color: #c8f542; font-size: 14px; margin-top: 14px; padding: 8px; }
+.lock-forgot { width: 100%; max-width: 320px; margin-top: 10px; }

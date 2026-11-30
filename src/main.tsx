@@ -4,6 +4,7 @@ import '@fontsource-variable/inter';
 import './styles.css';
 import './theme';
 import { getProfile, Profile } from './auth';
+import { LockGate } from './lock';
 
 const App = lazy(() => import('./App'));
 const Login = lazy(() => import('./Login'));
@@ -13,7 +14,7 @@ function Boot() {
   const [p, setP] = useState<Profile | null>(getProfile());
   return (
     <Suspense fallback={<Splash />}>
-      {p ? <App key={p.email} /> : <Login done={setP} />}
+      {p ? <LockGate><App key={p.email} /></LockGate> : <Login done={setP} />}
     </Suspense>
   );
 }

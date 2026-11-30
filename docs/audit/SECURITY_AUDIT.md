@@ -4,7 +4,7 @@ Reviewed: AndroidManifest, the Java sources, CI workflow, cloud.ts, auth.ts, sto
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| S1 | High | The released APK is a debug build (`assembleDebug`, debuggable). On a phone, a debuggable app's private data can be read over adb. It is signed with the stable key, so it installs over older versions. A release build needs a release build type with the same key and a decision about minification. | OPEN |
+| S1 | High | The released APK is a debug build (`assembleDebug`, debuggable). On a phone, a debuggable app's private data can be read over adb. It is signed with the stable key, so it installs over older versions. Fixed in v1.9.28: CI now builds the release type (not debuggable), signed with the same stable key. | FIXED |
 | S2 | Medium | `allowBackup` was true, so the full ledger (localStorage) could be copied by Android cloud backup or adb backup. Set to false. The app has its own backup and restore. | FIXED |
 | S3 | Medium | Joining a shared group needs only a 10 digit phone number and a 4 digit code (10,000 combinations). Whether guessing is limited depends on the Firestore rules, which are not in the repo. Check that rules limit reads of `invites` and add rate limiting or a longer code. | OPEN |
 | S4 | Medium | Firebase session tokens (id and refresh token) are stored in Capacitor Preferences, which is plain private app storage. Fine on a normal phone, readable on a rooted phone or through S1. | OPEN |

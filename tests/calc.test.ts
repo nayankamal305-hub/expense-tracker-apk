@@ -2,7 +2,7 @@
 import { parseBankSMS, detectKind, notTxnReason } from '../src/parse';
 import { balances, GroupData } from '../src/cloud';
 import { formatMoney } from '../src/currency';
-import { periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
+import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
 import { isDup, dedupeList, mergeBackup } from '../src/dedupe';
 import { summarize } from '../src/accounts';
 
@@ -97,6 +97,40 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
     { id: '1', kind: 'expense', amount: 10, merchant: 'x', category: 'Other', date: '2026-01-01', source: 'sms', orig: 'Rs 10 debited from A/c XX1234 -SBI', origFrom: 'AX-CBSSBI-S', createdAt: 1 },
     { id: '2', kind: 'expense', amount: 10, merchant: 'y', category: 'Other', date: '2026-01-02', source: 'sms', orig: 'Rs 10 spent via UPI from SBI a/c XX1234', origFrom: 'AX-CBSSBI-S', createdAt: 2 }] as any);
   eq('same bank account is one entry', sm.length, 1);
+}
+// --- integer paise storage and migration
+{
+  const mem: Record<string, string> = {};
+  (globalThis as any).localStorage = { getItem: (k: string) => (k in mem ? mem[k] : null), setItem: (k: string, v: string) => { mem[k] = String(v); }, removeItem: (k: string) => { delete mem[k]; } };
+  const base: any = { ...emptyDB(), txns: [
+    { id: 'a', kind: 'expense', amount: 19.99, merchant: 'x', category: 'Other', date: '2026-01-01', createdAt: 1, splits: [{ name: 'B', share: 6.66, settled: false }] },
+    { id: 'b', kind: 'income', amount: 0.1, merchant: 'y', category: 'Salary', date: '2026-01-02', createdAt: 2 },
+    { id: 'c', kind: 'expense', amount: 1234567.89, merchant: 'z', category: 'Other', date: '2026-01-03', createdAt: 3 }],
+    budgets: [{ category: 'Other', monthlyLimit: 1500.5, months: { '2026-01': 99.99 } }],
+    bills: [{ id: 'bb', name: 'n', type: 'other', amount: 410.1, minDue: 20.05, dueDate: '2026-02-01', paid: false }],
+    accounts: [{ id: 'ac', name: 'n', type: 'bank', balance: 1000.07 }],
+    recurring: [{ id: 'r', name: 'n', amount: 249.99, kind: 'expense', category: 'Other', frequency: 'monthly', nextDate: '2030-01-01', active: true }],
+    trackers: [{ id: 't', name: 'milk', price: 32.5, times: ['07:00'], log: {} }] };
+  const st = toPaiseDB(base);
+  t('paise: every stored money value is an integer', [st.txns[0].amount, st.txns[0].splits[0].share, st.txns[1].amount, st.txns[2].amount, st.budgets[0].monthlyLimit, st.budgets[0].months['2026-01'], st.bills[0].amount, st.bills[0].minDue, st.accounts[0].balance, st.recurring[0].amount, st.trackers[0].price].every(Number.isInteger), JSON.stringify(st.txns[0]));
+  eq('paise: 19.99 stored as 1999', st.txns[0].amount, 1999);
+  eq('paise: round trip returns the same rupee values', JSON.stringify(fromPaiseDB(st).txns.map((x: any) => x.amount)), JSON.stringify([19.99, 0.1, 1234567.89]));
+  eq('paise: round trip is exact for budgets/bills/accounts', [fromPaiseDB(st).budgets[0].monthlyLimit, fromPaiseDB(st).bills[0].minDue, fromPaiseDB(st).accounts[0].balance], [1500.5, 20.05, 1000.07]);
+  // migration: old rupee copy -> first load reads it, save writes the v2 copy, old copy stays untouched, second load equals first
+  mem['et_data_v1'] = JSON.stringify(base);
+  for (const k of ['fix_kind_v19b', 'fix_clean_v191', 'dedupe_v191', 'seen_v195', 'fix_names_v197', 'fix_names_v198', 'ignore_v1911', 'acceptall_v1919', 'review_auto_v1915', 'rescan_v1919']) mem[k] = '1';
+  const before = mem['et_data_v1'];
+  const first = loadDB();
+  eq('migration: first load keeps all transactions', first.txns.length, 3);
+  saveDB(first);
+  t('migration: v2 copy written, integer paise', !!mem['et_data_v2'] && JSON.parse(mem['et_data_v2']).v === 2 && JSON.parse(mem['et_data_v2']).txns[0].amount === 1999);
+  eq('migration: old rupee copy kept unchanged as backup', mem['et_data_v1'], before);
+  const second = loadDB();
+  eq('migration: reload gives identical amounts', second.txns.map((x) => x.amount), first.txns.map((x) => x.amount));
+  eq('migration: reload keeps splits', second.txns[0].splits?.[0].share, 6.66);
+  mem['et_data_v2'] = '{broken';
+  eq('unreadable v2 falls back to the old copy, no data lost', loadDB().txns.length, 3);
+  t('unreadable v2 text is kept', mem['et_data_v2_unreadable'] === '{broken');
 }
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

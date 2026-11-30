@@ -12,3 +12,6 @@ These are suggestions only. None were built, they need a decision first.
 8. Budget alerts as notifications when a category passes 80 and 100 percent.
 9. Export to PDF and a yearly summary.
 10. A real test suite in CI (`npm test` now exists locally and can be added to the workflow).
+
+## Done in v1.9.28
+Integer-paise storage (item 2), app lock with PIN and fingerprint (item 7), release build (item 3). The lock only hides the screen; it does not encrypt data.

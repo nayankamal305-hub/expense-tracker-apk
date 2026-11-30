@@ -51,3 +51,8 @@ All run on the v1.9.27 build: 0 failures.
 
 ## Not tested
 A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebase rules and the shared group network calls, background workers, Android versions other than the headless browser. The Java code was read, not run.
+
+## v1.9.28 additions
+- npm test: 43 checks pass, including paise storage round trip, migration from the old rupee copy (old copy kept unchanged), and fallback when the new copy is unreadable.
+- Browser tests 16, 17, 20, 23, 24, 25, 26, 27 pass with no failures. New test for app lock and migration: 10 checks pass (lock shows after reopen, wrong PIN stays locked, correct PIN unlocks, forgot PIN with the account email removes the lock, data count unchanged throughout).
+- Not tested: fingerprint (needs a real phone with a fingerprint set up), the release build on a device.

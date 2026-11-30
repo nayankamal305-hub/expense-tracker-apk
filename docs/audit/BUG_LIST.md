@@ -15,6 +15,7 @@ Status: FIXED means fixed in v1.9.27 and covered by a test or a code check. OPEN
 | B9 | Medium | Splits | A custom share can be negative or larger than the amount. The screen shows a warning but saving is allowed. | OPEN |
 | B10 | Low | Export | The CSV header says "Amount (INR)" even when the app currency is changed. Amounts are not converted. | OPEN |
 | B11 | Low | Display | INR amounts round to whole rupees, paise are not shown. | OPEN |
+| B15 | Medium | Money | Money was stored as floating point rupees. From v1.9.28 it is stored on disk as integer paise (key et_data_v2); the old rupee copy is kept as a backup. In-memory arithmetic still uses rupee numbers and is rounded to paise at every save. | FIXED (storage) |
 | B12 | Low | IDs | `uid()` uses Math.random plus the time. A collision is very unlikely but not impossible. | OPEN |
 | B13 | Low | Layout | (fixed earlier in v1.9.26) page scroll was dead because of overflow-x hidden on html and body; bottom tabs overflowed on narrow screens; tap highlight showed a square. | FIXED |
 | B14 | Low | Test | The browser test file test18 had an old expected toast text. Harness only, no app effect. | OPEN |

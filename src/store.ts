@@ -79,7 +79,7 @@ export function restoreMerge(cur: DB, back: any): DB {
   return { ...m, googleClientId: cur.googleClientId };
 }
 import { parseBankSMS, guessCategory as guessCategoryOf, badEmailReason } from './parse';
-export function loadDB(): DB {
+function loadLegacy(): DB {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) { markMigrated(); return emptyDB(); }
@@ -179,12 +179,52 @@ export function loadDB(): DB {
   }
 }
 
+/* ---------- storage format v2: every money value is an integer number of paise ----------
+   The app works in rupees in memory; on disk (key et_data_v2) money is exact integer paise, so nothing drifts.
+   The old rupee copy (key et_data_v1) is never changed or deleted after the move: it stays as the backup copy. */
+const KEY2 = 'et_data_v2';
+const toP = (x: any) => (typeof x === 'number' && isFinite(x) ? Math.round(x * 100) : x);
+const toR = (x: any) => (typeof x === 'number' ? x / 100 : x);
+function mapMoney(db: any, f: (x: any) => any): any {
+  const sp = (a: any) => (Array.isArray(a) ? a.map((x: any) => ({ ...x, share: f(x.share) })) : a);
+  const tx = (t: any) => (t && typeof t === 'object' ? { ...t, amount: f(t.amount), ...(t.splits ? { splits: sp(t.splits) } : {}) } : t);
+  return {
+    ...db,
+    txns: (db.txns || []).map(tx),
+    review: (db.review || []).map(tx),
+    ignored: db.ignored ? db.ignored.map((g: any) => ({ ...g, item: tx(g.item) })) : db.ignored,
+    budgets: (db.budgets || []).map((b: any) => ({ ...b, monthlyLimit: f(b.monthlyLimit), ...(b.months ? { months: Object.fromEntries(Object.entries(b.months).map(([k, v]) => [k, f(v)])) } : {}) })),
+    bills: (db.bills || []).map((b: any) => ({ ...b, amount: f(b.amount), ...(b.minDue != null ? { minDue: f(b.minDue) } : {}) })),
+    accounts: (db.accounts || []).map((a: any) => ({ ...a, balance: f(a.balance) })),
+    recurring: (db.recurring || []).map((r: any) => ({ ...r, amount: f(r.amount) })),
+    trackers: (db.trackers || []).map((t: any) => (t.price != null ? { ...t, price: f(t.price) } : t)),
+    customCategories: (db.customCategories || []).map((c: any) => (c.budget != null ? { ...c, budget: f(c.budget) } : c)),
+  };
+}
+export const toPaiseDB = (db: DB): any => ({ ...mapMoney(db, toP), v: 2 });
+export const fromPaiseDB = (stored: any): DB => ({ ...mapMoney(stored, toR), v: 1 });
+export function loadDB(): DB {
+  try {
+    const raw2 = localStorage.getItem(KEY2);
+    if (raw2) {
+      const st = JSON.parse(raw2);
+      if (st && st.v === 2) {
+        const db = fromPaiseDB(st);
+        return { ...emptyDB(), ...db, googleClientId: WEB_CLIENT_ID, gmailAccounts: db.gmailAccounts || [], groups: db.groups || [], trackers: db.trackers || [] };
+      }
+    }
+  } catch {
+    try { const r = localStorage.getItem(KEY2); if (r && !localStorage.getItem(KEY2 + '_unreadable')) localStorage.setItem(KEY2 + '_unreadable', r); } catch { /* ignore */ }
+  }
+  return loadLegacy(); // first start after the upgrade (or unreadable v2): read the old rupee copy; the next save writes the paise copy
+}
+
 function keepCorrupt(raw: string) {
   try { if (!localStorage.getItem(KEY + '_unreadable')) localStorage.setItem(KEY + '_unreadable', raw); } catch { /* ignore */ }
 }
 
 export function saveDB(db: DB): void {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  try { localStorage.setItem(KEY2, JSON.stringify(toPaiseDB(db))); }
   catch (e) { try { window.dispatchEvent(new CustomEvent('et-save-failed', { detail: String((e as any)?.message || e) })); } catch { /* ignore */ } }
 }
 

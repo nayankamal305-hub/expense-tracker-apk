@@ -23,6 +23,7 @@ import {
 import { guessCategory, shortDesc } from './parse';
 import { payeeKey, isDup, ingestFields, applyPayeeRename, undoRename, NameChange, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
+import { LockSettings } from './lock';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
@@ -307,6 +308,7 @@ export default function App() {
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
+      {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}
       {screen === 'backup' && <BackupScreen ctx={moreCtx} />}
       {screen === 'rules' && <RulesScreen ctx={moreCtx} />}
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}
