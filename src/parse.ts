@@ -60,21 +60,25 @@ export function parseBankSMS(body: string): ParsedTxn | null {
 }
 
 /** Income emails: the payer is the text right before the RRN (same line, or the line above), without a leading "From". "From" can occur many times in a mail, RRN once. */
+const trimTail = (x: string) => x.split(/\s+(?:on|dated?)\s+\d|\s+via\b|\s+using\b|\.\s+(?:Avl|Bal|Available|Not you|If |Call|Info|Ref|UPI|Txn|Your|Thank|Dear)|\s*\(\s*(?:upi|ref|utr|rrn|txn)|\s+[-–]\s*(?:upi|ref)/i)[0].replace(/[\s:;,(-]+$/, '').replace(/(?<!\.\.)(?<!\b(?:Pvt|Ltd|Co|Inc|Bros|Mr|Ms|Mrs|Dr|Pvt\.? Ltd|[A-Z]))\.$/, '').trim();
 export function nameBeforeRrn(raw: string): string {
   const text = String(raw || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
-  const rm = text.match(/\bRRN\b\s*:?\s*\d/i);
+  const rm = text.match(/\b(?:RRN|UTR|UPI\s*Ref(?:erence)?(?:\s*(?:No|ID|Number))?|Ref(?:erence)?\s*(?:No|ID|Number)?)\b\.?\s*[:#.\-]?\s*\d/i);
   if (!rm || rm.index === undefined) return '';
   const before = text.slice(0, rm.index);
   const bad = /\b\d{1,2}[-\/][A-Za-z0-9]{1,3}[-\/]\d{2,4}\b|\b(?:credited|debited|account|a\/c|via UPI|Transaction|Hi|Dear)\b|[₹@]|\b(?:rs|inr)\.?\s*\d/i;
   let name = '';
   // everything between the last "From" and RRN, line breaks collapsed, whole and untruncated
-  let last = -1, fl = 0; const re = /\b(?:From|FROM|To|TO)\b[ \t]*:?[ \t]*/g; let fm: RegExpExecArray | null;
-  while ((fm = re.exec(before))) { last = fm.index; fl = fm[0].length; }
-  if (last >= 0) { const cand = before.slice(last + fl).replace(/\s+/g, ' ').trim(); if (cand && !bad.test(cand)) name = cand; }
-  if (!name) { // no From: the line right before RRN (or the text before RRN on its own line)
+  let last = -1, fl = 0; let fm: RegExpExecArray | null;
+  for (const re of [/\b(?:From|FROM|To|TO)\b[ \t]*:?[ \t]*/g, /\b(?:from|to)\b[ \t]*:?[ \t]*/g]) { // labels written with a capital first (emails), else plain SMS wording
+    while ((fm = re.exec(before))) { last = fm.index; fl = fm[0].length; }
+    if (last >= 0) break;
+  }
+  if (last >= 0) { const cand = trimTail(before.slice(last + fl).replace(/\s+/g, ' ').trim()); if (cand && !bad.test(cand)) name = cand; }
+  if (!name && /\n/.test(before.trim())) { // no From: the line right before RRN (mails only; a one-line SMS has no such line) (or the text before RRN on its own line)
     const ls = before.split(/\r?\n/); let cand = (ls.pop() || '').trim(); let j = ls.length - 1;
     while (!cand && j >= 0) cand = ls[j--].trim();
-    cand = cand.split(/\bvia UPI\b\.?|[.:](?:\s|$)/i).pop()!.trim();
+    cand = trimTail(cand.split(/\bvia UPI\b\.?|[.:](?:\s|$)/i).pop()!.trim());
     if (cand && !bad.test(cand)) name = cand.replace(/\s+/g, ' ');
   }
   name = name.replace(/[\s:;,-]+$/, '').trim();

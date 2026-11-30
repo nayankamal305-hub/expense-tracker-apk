@@ -327,6 +327,13 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   t('own name Kamal Nayan before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Nayan\nRRN 1000000051'))?.transfer === true);
   t('own name KAMAL NAYAN before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom KAMAL NAYAN\nRRN 1000000051'))?.transfer === true);
   t('another Kamal Sharma is not own', !parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Sharma\nRRN 1000000052'))?.transfer);
+  eq('sms ref rule: slice SMS received from NAME, UPI Ref', g('Rs 103 received in slice A/c xx0000 from Acme Traders on 01-Dec-26 (UPI Ref: 100000000061). Avl Bal Rs 500 - slice')?.slice(0, 3), ['income', 103, 'Acme Traders']);
+  eq('sms ref rule: slice SMS sent to NAME, UPI Ref', g('Rs. 3,400 sent from a/c xx0000 on 30-Nov-26 to Sample Person Pvt. Ltd. (UPI Ref: 100000000005). Not you? Call 08000000000 - slice')?.slice(0, 3), ['expense', 3400, 'Sample Person Pvt. Ltd.']);
+  eq('sms ref rule: SBI debit trf to NAME Refno', g('Dear UPI user A/C X0000 debited by 250.0 on date 01Dec26 trf to ACME TRADERS PVT LTD Refno 100000000062. If not u? call 1800 -SBI')?.slice(0, 3), ['expense', 250, 'Acme Traders Pvt Ltd']);
+  eq('sms ref rule: SBI credit from NAME Ref No', g('Your A/C XXXXX0000 Credited INR 500.00 on 01/12/26 -Deposit by transfer from ACME TRADERS. Ref No 100000000063 -SBI')?.slice(0, 3), ['income', 500, 'Acme Traders']);
+  eq('sms ref rule: UTR format', g('Rs 200 credited to A/c XX0000 from Ravi Stores UTR 100000000064')?.slice(0, 3), ['income', 200, 'Ravi Stores']);
+  eq('sms ref rule: name with two words and ID', g('Rs 75 received from Sri Venkateswara Agro Industries via UPI Ref ID 100000000066 in your slice A/c xx0000')?.slice(0, 3), ['income', 75, 'Sri Venkateswara Agro Industries']);
+  setOwnNames(['Kamal Nayan']); t('sms own name before Ref becomes Transfer', parseBankSMS('Rs 90 received in slice A/c xx0000 from KAMAL NAYAN (UPI Ref: 100000000067). - slice')?.transfer === true); setOwnNames([]);
   setOwnNames([]);
 }
 
