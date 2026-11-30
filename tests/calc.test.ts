@@ -12,7 +12,6 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
-import { buildCategoryPDF } from '../src/exportCore';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -351,10 +350,3 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 })();
-
-{
-  const mk = (id: string, kind: string, m: string, c: string, a: number) => ({ id, kind, merchant: m, category: c, amount: a, date: '2026-12-01', createdAt: 1, source: 'sms' }) as any;
-  const pdf = buildCategoryPDF([mk('a', 'expense', 'Zomato', 'Food', 100), mk('b', 'income', 'Acme Traders', 'Business', 500), mk('c', 'transfer', 'Self', 'Transfer', 999)], new Map(), { kind: 'all', cats: [], from: '', to: '', acct: '' });
-  const txt = Buffer.from(pdf).toString('latin1');
-  console.log((txt.startsWith('%PDF') && txt.includes('Zomato') && txt.includes('Acme Traders') && !txt.includes('999.00') ? 'PASS' : 'FAIL') + ' category PDF: both kinds, transfers left out');
-}

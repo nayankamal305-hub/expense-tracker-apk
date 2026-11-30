@@ -1,6 +1,6 @@
 import { DB, Txn } from './types';
 import { assignAccounts } from './accounts';
-import { buildPdf, buildReport, PdfBlock } from './pdf';
+import { buildPdf } from './pdf';
 import { cmpNewest, timeOf } from './store';
 
 export interface ExportFilter { kind: 'all' | 'expense' | 'income'; cats: string[]; from: string; to: string; acct: string }
@@ -43,34 +43,6 @@ export function buildPDF(rows: ExportRow[], txns: Txn[], f: ExportFilter): Uint8
   const cols = [{ title: 'Date', w: 62 }, { title: 'Merchant', w: 160 }, { title: 'Category', w: 100 }, { title: 'Account', w: 110 }, { title: 'Amount (Rs)', w: 91, right: true }];
   const body = rows.map((r) => [r.date, r.merchant, r.category, r.account, (r.type === 'income' ? '+' : '-') + r.amount]);
   return buildPdf('Expense report', lines, cols, body, [`Spent: Rs ${p2(tt.expense)}`, `Received: Rs ${p2(tt.income)}`, `Net: Rs ${p2(tt.net)}`]);
-}
-/** Category-wise report: totals per category (expense and income, transfers left out), then every transaction of each category. */
-export function buildCategoryPDF(txns: Txn[], accounts: Map<string, string>, f: ExportFilter): Uint8Array {
-  const kinds: ('expense' | 'income')[] = f.kind === 'all' ? ['expense', 'income'] : [f.kind];
-  const blocks: PdfBlock[] = [];
-  const foot: string[] = [];
-  const tt = totals(txns);
-  const sumCols = [{ title: 'Category', w: 250 }, { title: 'Count', w: 60, right: true }, { title: '% of total', w: 80, right: true }, { title: 'Amount (Rs)', w: 133, right: true }];
-  const lstCols = [{ title: 'Date', w: 64 }, { title: 'Merchant', w: 210 }, { title: 'Account', w: 140 }, { title: 'Amount (Rs)', w: 109, right: true }];
-  const groups = new Map<string, { cat: string; kind: 'expense' | 'income'; paise: number; list: Txn[] }>();
-  for (const t of txns) { if (t.kind !== 'expense' && t.kind !== 'income') continue; const k = t.kind + '|' + t.category; const g = groups.get(k) || { cat: t.category, kind: t.kind, paise: 0, list: [] }; g.paise += Math.round(t.amount * 100); g.list.push(t); groups.set(k, g); }
-  for (const kind of kinds) {
-    const gs = [...groups.values()].filter((g) => g.kind === kind).sort((a, b) => b.paise - a.paise);
-    if (!gs.length) continue;
-    const sum = gs.reduce((a, g) => a + g.paise, 0);
-    const label = kind === 'expense' ? 'Expenses' : 'Income';
-    blocks.push({ heading: `${label} by category`, cols: sumCols, rows: gs.map((g) => [g.cat, String(g.list.length), (sum ? (g.paise * 100 / sum).toFixed(1) : '0.0') + '%', p2(g.paise / 100)]), total: ['Total', String(gs.reduce((a, g) => a + g.list.length, 0)), '100%', p2(sum / 100)] });
-    foot.push(`${kind === 'expense' ? 'Spent' : 'Received'}: Rs ${p2(sum / 100)}`);
-  }
-  for (const kind of kinds) {
-    for (const g of [...groups.values()].filter((x) => x.kind === kind).sort((a, b) => b.paise - a.paise)) {
-      const list = g.list.slice().sort(cmpNewest);
-      blocks.push({ heading: `${kind === 'expense' ? 'Expense' : 'Income'}: ${g.cat} (${list.length}) Rs ${p2(g.paise / 100)}`, cols: lstCols, rows: list.map((t) => [t.date, t.merchant, accounts.get(t.id) || '', (kind === 'income' ? '+' : '-') + p2(t.amount)]), total: ['', 'Total', '', p2(g.paise / 100)] });
-    }
-  }
-  if (kinds.length === 2) foot.push(`Net: Rs ${p2(tt.net)}`);
-  const lines = [...describe(f).filter((l) => !l.startsWith('Categories') || f.cats.length), 'Transfers between your own accounts are not counted.'];
-  return buildReport('Category-wise report', lines, blocks, foot);
 }
 export async function buildXLSX(rows: ExportRow[], txns: Txn[]): Promise<Uint8Array> {
   const XLSX = await import('xlsx');

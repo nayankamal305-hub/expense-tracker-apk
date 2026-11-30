@@ -4,10 +4,10 @@ import { Share } from '@capacitor/share';
 import { DB } from './types';
 import { allCategories, fmtINR, todayStr, toDateStr, parseDate } from './store';
 import { summarize } from './accounts';
-import { ExportFilter, filterTxns, toRows, totals, buildCSV, buildJSON, buildPDF, buildXLSX, buildCategoryPDF } from './exportCore';
+import { ExportFilter, filterTxns, toRows, totals, buildCSV, buildJSON, buildPDF, buildXLSX } from './exportCore';
 
-type Fmt = 'csv' | 'xlsx' | 'pdf' | 'catpdf' | 'json';
-const MIME: Record<Fmt, string> = { csv: 'text/csv', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', catpdf: 'application/pdf', json: 'application/json' };
+type Fmt = 'csv' | 'xlsx' | 'pdf' | 'json';
+const MIME: Record<Fmt, string> = { csv: 'text/csv', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', json: 'application/json' };
 const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 
 export function ExportScreen({ db, back }: { db: DB; back: () => void }) {
@@ -26,7 +26,6 @@ export function ExportScreen({ db, back }: { db: DB; back: () => void }) {
     const d = parseDate(today);
     if (k === 'month') set({ from: first(d), to: today });
     else if (k === 'last') { const a = new Date(d.getFullYear(), d.getMonth() - 1, 1); set({ from: toDateStr(a), to: toDateStr(new Date(d.getFullYear(), d.getMonth(), 0)) }); }
-    else if (k === 'quarter') { const q = Math.floor(d.getMonth() / 3) * 3; set({ from: toDateStr(new Date(d.getFullYear(), q, 1)), to: today }); }
     else if (k === 'year') set({ from: `${d.getFullYear()}-01-01`, to: today });
     else set({ from: '', to: '' });
   };
@@ -39,9 +38,8 @@ export function ExportScreen({ db, back }: { db: DB; back: () => void }) {
       if (fmt === 'csv') bytes = new TextEncoder().encode('\ufeff' + buildCSV(rows));
       else if (fmt === 'json') bytes = new TextEncoder().encode(buildJSON(rows));
       else if (fmt === 'pdf') bytes = buildPDF(rows, txns, f);
-      else if (fmt === 'catpdf') bytes = buildCategoryPDF(txns, accounts, f);
       else bytes = await buildXLSX(rows, txns);
-      const name = `${fmt === 'catpdf' ? 'category-report' : 'expenses'}-${f.from || 'start'}-to-${f.to || today}.${fmt === 'catpdf' ? 'pdf' : fmt}`;
+      const name = `expenses-${f.from || 'start'}-to-${f.to || today}.${fmt}`;
       try {
         await Filesystem.writeFile({ path: name, data: b64(bytes), directory: Directory.Cache });
         const uri = await Filesystem.getUri({ path: name, directory: Directory.Cache });
@@ -63,7 +61,7 @@ export function ExportScreen({ db, back }: { db: DB; back: () => void }) {
         <div className="seg">{(['all', 'expense', 'income'] as const).map((k) => <button key={k} className={f.kind === k ? 'seg-on' : ''} onClick={() => set({ kind: k })}>{k === 'all' ? 'All' : k === 'expense' ? 'Expenses' : 'Income'}</button>)}</div>
         <div className="sub" style={{ marginTop: 8 }}>Dates</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0' }}>
-          {[['month', 'This month'], ['last', 'Last month'], ['quarter', 'This quarter'], ['year', 'This year'], ['all', 'All time']].map(([k, l]) => <button key={k} className="chip" onClick={() => preset(k)}>{l}</button>)}
+          {[['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['all', 'All time']].map(([k, l]) => <button key={k} className="chip" onClick={() => preset(k)}>{l}</button>)}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <input className="input" style={{ minWidth: 0, flex: 1 }} type="date" value={f.from} onChange={(e) => set({ from: e.target.value })} aria-label="From" />
@@ -83,7 +81,7 @@ export function ExportScreen({ db, back }: { db: DB; back: () => void }) {
       </div>
       <div className="card">
         <div className="card-title">Format</div>
-        <div className="seg" style={{ flexWrap: 'wrap' }}>{(['csv', 'xlsx', 'pdf', 'catpdf', 'json'] as Fmt[]).map((k) => <button key={k} className={fmt === k ? 'seg-on' : ''} onClick={() => setFmt(k)}>{k === 'xlsx' ? 'Excel' : k === 'catpdf' ? 'Category PDF' : k.toUpperCase()}</button>)}</div>
+        <div className="seg">{(['csv', 'xlsx', 'pdf', 'json'] as Fmt[]).map((k) => <button key={k} className={fmt === k ? 'seg-on' : ''} onClick={() => setFmt(k)}>{k === 'xlsx' ? 'Excel' : k.toUpperCase()}</button>)}</div>
         <div className="sub" style={{ marginTop: 8 }}>{txns.length} transactions · spent {fmtINR(tt.expense)} · received {fmtINR(tt.income)}</div>
         <button className="btn-primary" disabled={busy} onClick={run}>{busy ? 'Working…' : 'Export'}</button>
         {msg && <div className="sub">{msg}</div>}
