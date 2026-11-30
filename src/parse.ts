@@ -70,7 +70,7 @@ export function creditLabel(text: string): string {
 export function incomeCategory(text: string, merchant: string): string {
   if (/\b(?:salary|payroll)\b/i.test(text) || /^salary$/i.test(merchant)) return 'Salary';
   if (/\b(?:refund(?:ed)?|reversal|reversed|cashback)\b/i.test(text)) return 'Refund';
-  if (/^bank interest$/i.test(merchant)) return 'Interest';
+  if (/^bank interest$/i.test(merchant) || (/\binterest\b/i.test(merchant) && !/\bupi\b/i.test(text))) return 'Interest';
   return guessCategory(merchant, 'income');
 }
 
@@ -106,8 +106,6 @@ function vpaName(vpa: string): string {
 /** Who the money went to / came from, from real Indian bank alert formats. */
 export function extractMerchant(text: string, credit: boolean): string {
   const n = extractMerchantRaw(text, credit);
-  if (/^(?:npci\s+)?bhim$/i.test(n.trim())) return 'UPI (BHIM)'; // no real counterparty in the alert
-  if (credit && /\binterest\b/i.test(n) && !/\bupi\b/i.test(text)) return 'Bank interest';
   return n;
 }
 function extractMerchantRaw(text: string, credit: boolean): string {

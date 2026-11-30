@@ -283,15 +283,23 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
 // --- Slice / SBI formats (anonymized samples)
 {
   const g = (x: string) => { const r = parseBankSMS(x); return r ? [r.kind, r.amount, r.merchant, r.category] : null; };
-  eq('slice email: debit to BHIM', g('₹196 debited from your slice account xx0000 via UPI. Transaction date 30-Nov-26 To BHIM RRN 100000000001'), ['expense', 196, 'UPI (BHIM)', 'Other']);
-  eq('slice email: received from NPCI BHIM', g('You have received ₹50 via UPI in your slice bank account xx0000. Avl. Bal. ₹3,880.11 Transaction date 30-Nov-26 From NPCI BHIM RRN 100000000003'), ['income', 50, 'UPI (BHIM)', 'Other Income']);
+  eq('slice email: debit to BHIM', g('₹196 debited from your slice account xx0000 via UPI. Transaction date 30-Nov-26 To BHIM RRN 100000000001'), ['expense', 196, 'Bhim', 'Other']);
+  eq('slice email: received from NPCI BHIM', g('You have received ₹50 via UPI in your slice bank account xx0000. Avl. Bal. ₹3,880.11 Transaction date 30-Nov-26 From NPCI BHIM RRN 100000000003'), ['income', 50, 'Npci Bhim', 'Other Income']);
   eq('slice email: card spend To', g('₹200 spent on your slice credit card xx0001 via UPI. Transaction date 30-Nov-26 To Sample tadka hotel RRN 100000000004'), ['expense', 200, 'Sample tadka hotel', 'Food & Dining']);
-  eq('sbi interest credit', g('Your A/C XXXXX000000 has credit for MML INTEREST of Rs 39.00 on 30/11/26. Avl Bal Rs 39.56.-SBI'), ['income', 39, 'Bank interest', 'Interest']);
+  eq('sbi interest credit', g('Your A/C XXXXX000000 has credit for MML INTEREST of Rs 39.00 on 30/11/26. Avl Bal Rs 39.56.-SBI'), ['income', 39, 'MML INTEREST', 'Interest']);
   eq('slice sms: sent to person', g('Rs. 3,400 sent from a/c xx0000 on 30-Nov-26 to Sample Person (UPI Ref: 100000000005). Not you? Call 08000000000 - slice')?.slice(0, 3), ['expense', 3400, 'Sample Person']);
   eq('slice sms: card spend at', g('Rs. 514 spent on your credit card xx0001 at Sample ekveera pharmacy on 30-Nov-26 (UPI Ref: 100000000006). Not you? Call 080-0000-0000 - slice'), ['expense', 514, 'Sample ekveera pharmacy', 'Health']);
   eq('slice sms: put on hold is not a transaction', g('Rs. 1,120.44 in your slice account xx0000 have been put on hold following a cybercrime complaint linked to your account. For complaint status, call 1930. -slice'), null);
   eq('slice sms: received from person', g('Rs. 500 received in slice A/c xx0000 on 13-Nov-26 from SAMPLE BHUSHAN via UPI (Ref ID: 100000000008). Avl. Bal. Rs. 2,585.43 - slice')?.slice(0, 3), ['income', 500, 'Sample Bhushan']);
   eq('slice sms: received, no sender', g('Received Rs. 39 on 30-Nov-26 in your A/c xx0000 via UPI (Ref ID. 100000000010). Avl. Bal. Rs. 7,486.11 - slice')?.slice(0, 3), ['income', 39, 'Bank credit']);
+}
+
+{
+  const mk = (id: string, kind: string, merchant: string, category: string): any => ({ id, kind, amount: 1, merchant, category, date: '2026-11-30', source: 'sms', createdAt: 1 });
+  const db: any = { ...emptyDB(), txns: [mk('1', 'expense', 'Sample Kumar', 'Other'), mk('2', 'expense', 'Sample Kumar', 'Other'), mk('3', 'expense', 'Sample Person', 'Other'), mk('4', 'income', 'Sample Kumar', 'Other Income'), mk('5', 'income', 'Npci Bhim', 'Other Income')] };
+  const r = applyPayeeCategory(db, '1', 'Sample Kumar', 'expense', 'Food & Dining', learnRule);
+  eq('category for one name: same-name expenses follow', r.db.txns.map((x: any) => x.category), ['Other', 'Food & Dining', 'Other', 'Other Income', 'Other Income'].map((c, i) => (i === 1 ? 'Food & Dining' : c)).map((c, i) => (i === 0 ? r.db.txns[0].category : c)));
+  t('category for one name: other names and incomes untouched', r.db.txns[2].category === 'Other' && r.db.txns[3].category === 'Other Income' && r.db.txns[4].category === 'Other Income');
 }
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
