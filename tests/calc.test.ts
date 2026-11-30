@@ -1,5 +1,5 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
-import { parseBankSMS, detectKind, notTxnReason } from '../src/parse';
+import { parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
 import { balances, GroupData } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
@@ -300,6 +300,35 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   const r = applyPayeeCategory(db, '1', 'Sample Kumar', 'expense', 'Food & Dining', learnRule);
   eq('category for one name: same-name expenses follow', r.db.txns.map((x: any) => x.category), ['Other', 'Food & Dining', 'Other', 'Other Income', 'Other Income'].map((c, i) => (i === 1 ? 'Food & Dining' : c)).map((c, i) => (i === 0 ? r.db.txns[0].category : c)));
   t('category for one name: other names and incomes untouched', r.db.txns[2].category === 'Other' && r.db.txns[3].category === 'Other Income' && r.db.txns[4].category === 'Other Income');
+}
+
+// --- Transfer type: own-account moves are not income or spending
+{
+  setOwnNames(['Sample Owner']);
+  const A = 'Rs. 1,138 received in slice A/c xx0000 on 14-Nov-26 from SAMPLE OWNER via UPI (Ref ID: 100000000009). Avl. Bal. Rs. 3,223.82 - slice';
+  const B = 'Rs. 2,000 sent from a/c xx0000 on 15-Nov-26 to Sample Owner (UPI Ref: 100000000007). Not you? Call 08000000000 - slice';
+  const C = 'Rs. 500 received in slice A/c xx0000 on 13-Nov-26 from SAMPLE BHUSHAN via UPI (Ref ID: 100000000008). Avl. Bal. Rs. 2,585.43 - slice';
+  const D = 'Rs. 700 sent from a/c xx0000 on 15-Nov-26 to own account xx1111 (UPI Ref: 100000000011). Not you? Call 08000000000 - slice';
+  const g = (x: string) => { const r = parseBankSMS(x)!; return [r.kind, !!r.transfer, r.merchant, r.category]; };
+  eq('own name received -> transfer', g(A), ['income', true, 'Sample Owner', 'Transfer']);
+  eq('own name sent -> transfer', g(B), ['expense', true, 'Sample Owner', 'Transfer']);
+  eq('other person stays income', g(C), ['income', false, 'Sample Bhushan', 'Other Income']);
+  t('"own account" text -> transfer', !!parseBankSMS(D)!.transfer);
+  eq('review item carries kind transfer', toReviewItem(parseBankSMS(A)!, 'sms', [], { orig: A }).kind, 'transfer');
+  const tx = (id: string, kind: any, amount: number, merchant: string, category: string, orig?: string): any => ({ id, kind, amount, merchant, category, date: '2026-11-14', orig, source: 'sms', createdAt: 1 });
+  const db: any = { ...emptyDB(), txns: [tx('1', 'income', 1138, 'Sample Owner', 'Other Income', A), tx('2', 'expense', 2000, 'Sample Owner', 'Other', B), tx('3', 'income', 500, 'Sample Bhushan', 'Other Income', C), tx('4', 'expense', 300, 'Sample Shop', 'Shopping'), tx('5', 'transfer', 900, 'Sample Owner', 'Transfer')] };
+  const tt = totals(db.txns);
+  eq('totals ignore transfers', [tt.expense, tt.income], [2300, 1638]);
+  const fx = findIncomeFixes(db);
+  eq('repair proposes the 2 own-account rows', fx.map((f) => [f.id, f.toKind]), [['1', 'transfer'], ['2', 'transfer']]);
+  const fixed = applyIncomeFixes(db, fx);
+  eq('repair moves them to Transfer', fixed.txns.map((x: any) => x.kind), ['transfer', 'transfer', 'income', 'expense', 'transfer']);
+  const tt2 = totals(fixed.txns);
+  eq('totals after repair', [tt2.expense, tt2.income], [300, 500]);
+  eq('repair keeps names and sets category', fixed.txns.slice(0, 2).map((x: any) => [x.merchant, x.category]), [['Sample Owner', 'Transfer'], ['Sample Owner', 'Transfer']]);
+  eq('repair is idempotent', findIncomeFixes(fixed).length, 0);
+  eq('re-read of saved texts never undoes a transfer', reparseSaved(fixed.txns[0]).changed, false);
+  setOwnNames([]);
 }
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

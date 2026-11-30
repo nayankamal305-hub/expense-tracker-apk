@@ -398,7 +398,7 @@ export default function App() {
 /* ---------- Add / edit transaction ---------- */
 
 function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRename }: { onRename?: (id: string, oldName: string, newName: string) => void; onCat?: (id: string, merchant: string, kind: string, cat: string) => void; onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
-  const [kind, setKind] = useState<'expense' | 'income'>(editing?.kind || prefill?.kind || 'expense');
+  const [kind, setKind] = useState<'expense' | 'income' | 'transfer'>(editing?.kind || prefill?.kind || 'expense');
   const [amount, setAmount] = useState(editing ? String(editing.amount) : prefill?.amount ? String(prefill.amount) : '');
   const [merchant, setMerchant] = useState(editing?.merchant || prefill?.merchant || '');
   const [category, setCategory] = useState(editing?.category || prefill?.category || 'Food & Dining');
@@ -416,7 +416,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   const [newCat, setNewCat] = useState(false);
 
   const cats = useMemo(() => {
-    const base = kind === 'income'
+    const base = kind === 'transfer' ? ['Transfer'] : kind === 'income'
       ? ['Salary', 'Business', 'Interest', 'Refund', 'Other Income']
       : allCategories(db).map((c) => c.name);
     return base;
@@ -501,6 +501,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
         <div className="seg">
           <button className={kind === 'expense' ? 'seg-on' : ''} onClick={() => { setKind('expense'); if (!editing) setCategory('Food & Dining'); }}>Expense</button>
           <button className={kind === 'income' ? 'seg-on' : ''} onClick={() => { setKind('income'); if (!editing) setCategory('Salary'); }}>Income</button>
+          <button className={kind === 'transfer' ? 'seg-on' : ''} onClick={() => { setKind('transfer'); setCategory('Transfer'); }}>Transfer</button>
         </div>
         <input className="input big-amount" placeholder={`Amount ${curSym()}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
         <input className="input" placeholder="Shop / merchant (e.g. Swiggy)" value={merchant} onChange={(e) => setMerchant(e.target.value)} />
@@ -616,7 +617,7 @@ function ReviewQueue({ db, update, close, onCat }: { db: DB; update: (fn: (db: D
                 <div key={r.id} className="card" style={{ borderColor: r.duplicate ? '#ff4757' : 'var(--line)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <b>{r.merchant}</b>
-                    <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
+                    <b style={{ color: r.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{r.kind === 'transfer' ? '⇄ ' : r.kind === 'income' ? '+' : '−'}{fmtINR(r.amount)}</b>
                   </div>
                   <div className="sub">{dayLabel(r.date, r.time)} · {r.source}{r.duplicate ? ' · ⚠️ possible duplicate' : ''}</div>
                   <div className="sub" style={{ wordBreak: 'break-word', whiteSpace: 'pre-line' }}>{shortDesc(r)}</div>

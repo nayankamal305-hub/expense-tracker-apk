@@ -11,7 +11,7 @@ export function RepairScreen({ db, update, back }: { db: DB; update: (fn: (d: DB
   return (
     <div className="screen">
       <button className="back-btn" onClick={back}>‹ Back</button>
-      <div className="greet">Repair income names</div>
+      <div className="greet">Repair names and transfers</div>
       <div className="sub">Incomes whose name or category does not match their own SMS / email. Check the list, untick what is fine, then fix. Nothing changes until you tap Fix.</div>
       {fixes.length === 0 && <div className="empty">Nothing to repair. All income names match their messages.</div>}
       {fixes.map((f) => (
@@ -19,7 +19,7 @@ export function RepairScreen({ db, update, back }: { db: DB; update: (fn: (d: DB
           <input type="checkbox" checked={!off.has(f.id)} onChange={() => setOff((s) => { const n = new Set(s); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; })} />
           <span style={{ flex: 1, minWidth: 0 }}>
             <b>{fmtINR(f.amount)}</b> · {f.date}
-            <div className="sub">{f.from} ({f.fromCat}) → <b>{f.to}</b> ({f.toCat})</div>
+            <div className="sub">{f.toKind ? <>{f.from}: → <b>Transfer</b> (excluded from income and spending)</> : <>{f.from} ({f.fromCat}) → <b>{f.to}</b> ({f.toCat})</>}</div>
             <div className="sub">{f.why}</div>
           </span>
         </label>

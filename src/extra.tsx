@@ -44,11 +44,11 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-title">{t.merchant}</div>
-        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
+        <div style={{ fontSize: 26, fontWeight: 800, color: t.kind === 'income' ? 'var(--pos)' : 'var(--text)' }}>{t.kind === 'transfer' ? '⇄ ' : t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
         <div className="sub" style={{ marginTop: 6 }}>
           <CatIcon db={db} name={cat} size={22} /> {cat}
         </div>
-        {setCat && (
+        {setCat && t.kind !== 'transfer' && (
           <div className="card">
             <div className="card-title">Category</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>

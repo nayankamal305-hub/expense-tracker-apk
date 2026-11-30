@@ -26,7 +26,7 @@ export function toRows(txns: Txn[], accounts: Map<string, string>): ExportRow[] 
 }
 export function totals(txns: Txn[]) {
   let e = 0, i = 0; // integer paise: exact
-  for (const t of txns) { const p = Math.round(t.amount * 100); if (t.kind === 'expense') e += p; else i += p; }
+  for (const t of txns) { const p = Math.round(t.amount * 100); if (t.kind === 'expense') e += p; else if (t.kind === 'income') i += p; }
   return { expense: e / 100, income: i / 100, net: (i - e) / 100 };
 }
 export function describe(f: ExportFilter): string[] {
@@ -52,7 +52,7 @@ export async function buildXLSX(rows: ExportRow[], txns: Txn[]): Promise<Uint8Ar
   const aoa = [head, ...rows.map((r) => [r.date, r.time, r.type, safe(r.merchant), safe(r.category), safe(r.account), Number(r.amount), safe(r.note), safe(r.location)])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Transactions');
   const byCat = new Map<string, { e: number; i: number; n: number }>();
-  for (const t of txns) { const c = byCat.get(t.category) || { e: 0, i: 0, n: 0 }; const p = Math.round(t.amount * 100); if (t.kind === 'expense') c.e += p; else c.i += p; c.n++; byCat.set(t.category, c); }
+  for (const t of txns) { const c = byCat.get(t.category) || { e: 0, i: 0, n: 0 }; const p = Math.round(t.amount * 100); if (t.kind === 'expense') c.e += p; else if (t.kind === 'income') c.i += p; c.n++; byCat.set(t.category, c); }
   const sum = [['Category', 'Spent', 'Received', 'Count'], ...[...byCat.entries()].sort((a, b) => b[1].e - a[1].e).map(([k, v]) => [safe(k), v.e / 100, v.i / 100, v.n])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), 'By category');
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));

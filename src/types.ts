@@ -1,4 +1,4 @@
-export type TxnKind = 'expense' | 'income';
+export type TxnKind = 'expense' | 'income' | 'transfer'; // transfer = between the user's own accounts: shown in history, never counted as spending or income
 export type Period = 'month' | 'quarter' | 'year' | 'all';
 
 export interface SplitShare {

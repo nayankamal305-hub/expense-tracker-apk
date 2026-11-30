@@ -120,7 +120,7 @@ export function ReceiptsScreen({ db, update, back, openTxn }: { db: DB; update: 
           <div style={{ flex: 1, minWidth: 0 }} onClick={() => setView(t)}>
             <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.merchant}</div>
             <div className="sub">{t.date} · {t.category}{accts.get(t.id) ? ' · ' + accts.get(t.id)!.label : ''}</div>
-            <div style={{ fontWeight: 700 }}>{t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
+            <div style={{ fontWeight: 700 }}>{t.kind === 'transfer' ? '⇄ ' : t.kind === 'income' ? '+' : '−'}{fmtINR(t.amount)}</div>
           </div>
           <button className="btn-small" onClick={() => openTxn(t)}>Open</button>
         </div>

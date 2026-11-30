@@ -4,6 +4,7 @@ import { uid, todayStr, cleanText } from './store';
 
 export interface ParsedTxn {
   kind: 'expense' | 'income';
+  transfer?: boolean; // money moved between the user's own accounts
   amount: number;
   merchant: string;
   category: string;
@@ -53,7 +54,29 @@ export function parseBankSMS(body: string): ParsedTxn | null {
     }
   }
 
-  return { kind, amount, merchant: merchant.slice(0, 60), category: kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
+  const transfer = isOwnTransfer(merchant, text);
+  return { kind, transfer: transfer || undefined, amount, merchant: merchant.slice(0, 60), category: transfer ? 'Transfer' : kind === 'income' ? incomeCategory(text, merchant) : guessCategory(merchant, kind), date, raw: text };
+}
+
+let EXTRA_OWN: string[] = [];
+export function setOwnNames(n: string[]) { EXTRA_OWN = n; }
+function ownNames(): string[] {
+  const out = EXTRA_OWN.slice();
+  try { const p = JSON.parse(localStorage.getItem('et_profile') || 'null'); if (p && p.name) out.push(String(p.name)); } catch { /* no profile */ }
+  return out;
+}
+const toks = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+/** True when the other side is the user: their own name (profile name) or the alert says own account / self transfer. */
+export function isOwnTransfer(merchant: string, text: string): boolean {
+  if (/\b(?:own|self|same)\s+(?:a\/c|account|bank)\b|\bself[- ]transfer\b|\bto self\b/i.test(text)) return true;
+  const m = toks(merchant);
+  if (m.length < 2) return false;
+  for (const n of ownNames()) {
+    const o = toks(n); if (o.length < 2) continue;
+    const small = m.length <= o.length ? m : o, big = m.length <= o.length ? o : m;
+    if (small.every((w) => big.includes(w))) return true;
+  }
+  return false;
 }
 
 
@@ -220,7 +243,7 @@ function genDesc(t: { kind: string; amount: number; merchant: string; date: stri
 
 /** Fix kind/merchant of items saved by older versions by re-reading their saved original text. */
 export function reparseSaved<T extends { kind: any; merchant: string; category: string; orig?: string; source?: string }>(t: T): { item: T; changed: boolean } {
-  if (t.source === 'manual' || (t as any).renamed || (t as any).userCat) return { item: t, changed: false };
+  if (t.source === 'manual' || t.kind === 'transfer' || (t as any).renamed || (t as any).userCat) return { item: t, changed: false };
   if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) {
     return (t.category === 'Other' || t.category === 'Transport') && t.kind === 'expense' && guessCategory(t.merchant, 'expense') === 'Fuel' ? { item: { ...t, category: 'Fuel' }, changed: true } : { item: t, changed: false };
   }
@@ -276,7 +299,7 @@ export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', e
   );
   return {
     id: uid(),
-    kind: p.kind,
+    kind: p.transfer ? 'transfer' : p.kind,
     amount: p.amount,
     merchant: p.merchant,
     category: p.category,
