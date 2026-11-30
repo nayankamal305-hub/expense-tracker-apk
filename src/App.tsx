@@ -44,6 +44,8 @@ type Tab = 'home' | 'analyse' | 'history' | 'bills' | 'more';
 export default function App() {
   const [db, setDb] = useState<DB>(() => postDueRecurring(loadDB()));
   const [tab, setTab] = useState<Tab>('home');
+  const [ptr, setPtr] = useState<{ pull: number; busy: boolean }>({ pull: 0, busy: false });
+  const [ptrMsg, setPtrMsg] = useState('');
   const [screen, setScreen] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [prefill, setPrefill] = useState<Partial<Txn> | undefined>(undefined);
@@ -170,7 +172,9 @@ export default function App() {
     document.addEventListener('visibilitychange', vis);
     const now = () => { setTimeout(run, 4000); setTimeout(run, 30000); };
     window.addEventListener('et-gmail-now', now);
-    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
+    const manual = (e: any) => { e.detail?.jobs?.push(run()); };
+    window.addEventListener('et-sync-now', manual);
+    return () => { window.removeEventListener('et-sync-now', manual); clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-gmail-now', now); };
   }, []);
 
   // Automatic sync: on open, when the app comes back to the front, and every 10 s while open, plus instantly when the phone queues a new SMS or notification.
@@ -198,10 +202,43 @@ export default function App() {
     const t = setInterval(run, 10000);
     const vis = () => { if (document.visibilityState === 'visible') run(); };
     document.addEventListener('visibilitychange', vis);
+    const manual = (e: any) => { e.detail?.jobs?.push(run()); };
+    window.addEventListener('et-sync-now', manual);
     // real time: the phone tells the app the moment an SMS or notification is queued
     let sub: any = null;
     try { Promise.resolve((SmsInbox as any).addListener('queued', () => { setTimeout(run, 200); })).then((h: any) => { sub = h; }).catch(() => {}); } catch { /* web */ }
-    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); try { sub?.remove?.(); } catch { /* ignore */ } };
+    return () => { clearTimeout(first); clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('et-sync-now', manual); try { sub?.remove?.(); } catch { /* ignore */ } };
+  }, []);
+
+  // Pull down at the top of Home / Analyse / History: full sync (SMS + Gmail)
+  const tabRef = useRef(tab); const screenRef = useRef<any>(null);
+  tabRef.current = tab; screenRef.current = screen;
+  useEffect(() => {
+    let y0 = -1, pull = 0, busy = false;
+    const ok = () => screenRef.current === null && ['home', 'analyse', 'history'].includes(tabRef.current) && !document.querySelector('.sheet-backdrop') && (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
+    const ts = (e: TouchEvent) => { y0 = !busy && ok() && e.touches.length === 1 ? e.touches[0].clientY : -1; pull = 0; };
+    const tm = (e: TouchEvent) => { if (y0 < 0) return; const dy = e.touches[0].clientY - y0; if (dy > 0 && ok()) { pull = Math.min(110, dy * 0.55); setPtr({ pull, busy: false }); } else if (dy <= 0) { pull = 0; setPtr({ pull: 0, busy: false }); } };
+    const te = async () => {
+      if (y0 < 0) return;
+      y0 = -1;
+      if (pull < 50) { pull = 0; setPtr({ pull: 0, busy: false }); return; }
+      busy = true; setPtr({ pull: 54, busy: true });
+      const t0 = Date.now();
+      try {
+        const jobs: Promise<any>[] = [];
+        window.dispatchEvent(new CustomEvent('et-sync-now', { detail: { jobs } }));
+        await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 45000))]);
+        const left = 700 - (Date.now() - t0); if (left > 0) await new Promise((r) => setTimeout(r, left));
+        setPtrMsg('Synced just now');
+      } catch { setPtrMsg('Could not sync, try again'); }
+      busy = false; pull = 0; setPtr({ pull: 0, busy: false });
+      setTimeout(() => setPtrMsg(''), 2500);
+    };
+    document.addEventListener('touchstart', ts, { passive: true });
+    document.addEventListener('touchmove', tm, { passive: true });
+    document.addEventListener('touchend', te);
+    document.addEventListener('touchcancel', te);
+    return () => { document.removeEventListener('touchstart', ts); document.removeEventListener('touchmove', tm); document.removeEventListener('touchend', te); document.removeEventListener('touchcancel', te); };
   }, []);
 
   const ctx: Ctx = {
@@ -264,6 +301,8 @@ export default function App() {
       {screen === 'friends' && <FriendsScreen ctx={moreCtx} />}
       {screen === 'shared' && <SharedScreen ctx={moreCtx} />}
 
+      {(ptr.pull > 0 || ptr.busy) && <div className="ptr" style={{ transform: `translate(-50%, ${ptr.pull - 36}px)`, opacity: Math.min(1, ptr.pull / 40) }}><span className={ptr.busy || ptr.pull >= 50 ? 'ptr-spin' : ''} style={ptr.busy ? undefined : { transform: `rotate(${ptr.pull * 4}deg)` }} /></div>}
+      {ptrMsg && <div className="toast">{ptrMsg}</div>}
       <nav className="bottom-nav">
         <button className={tab === 'home' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('home'); setScreen(null); }}>🏠<span>Home</span></button>
         <button className={tab === 'analyse' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('analyse'); setScreen(null); }}>📊<span>Analyse</span></button>

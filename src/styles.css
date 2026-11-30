@@ -240,3 +240,8 @@ html[data-theme="light"] .card.hero { background: linear-gradient(135deg, var(--
 @keyframes splashpop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
 @keyframes splashdot{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1.2)}}
 .cat-icon{display:inline-flex;align-items:center;justify-content:center;border-radius:9px;border:1px solid;flex:none;line-height:1}
+
+.ptr{position:fixed;top:max(8px,env(safe-area-inset-top));left:50%;z-index:150;width:36px;height:36px;border-radius:50%;background:var(--card,#1a1a1a);border:1px solid var(--line,#333);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);pointer-events:none}
+.ptr span{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--accent,#c8f542);border-top-color:transparent;display:block}
+.ptr-spin{animation:ptrspin .7s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}
