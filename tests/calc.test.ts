@@ -322,8 +322,8 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('rrn expense: BHIM stays', g(cleanText('₹196 debited from your slice account\n\nHi Kamal,\n\n₹196 debited from your slice account xx9457 via UPI.\nTo BHIM\nRRN 1000000042\nTransaction date 30-Nov-26\nBest,\nTeam slice'))?.slice(0, 3), ['expense', 196, 'BHIM']);
   eq('rrn expense: two-line To name', g(cleanText('₹196 debited from your slice account\n\nHi Kamal,\n\n₹196 debited from your slice account xx9457 via UPI.\nTo Shree Ganesh\nGeneral Stores\nRRN 1000000043\nTransaction date 30-Nov-26\nBest,\nTeam slice'))?.slice(0, 3), ['expense', 196, 'Shree Ganesh General Stores']);
   setOwnNames(['Kamal Nayan']);
-  t('own name Kamal before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal\nRRN 1000000051'))?.transfer === true);
-  t('own name NAYAN before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom NAYAN\nRRN 1000000051'))?.transfer === true);
+  t('own name Kamal before RRN stays normal (lone name)', !(parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal\nRRN 1000000051'))?.transfer));
+  t('own name NAYAN before RRN stays normal (lone name)', !(parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom NAYAN\nRRN 1000000051'))?.transfer));
   t('own name Kamal Nayan before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Nayan\nRRN 1000000051'))?.transfer === true);
   t('own name KAMAL NAYAN before RRN becomes Transfer', parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom KAMAL NAYAN\nRRN 1000000051'))?.transfer === true);
   t('another Kamal Sharma is not own', !parseBankSMS(cleanText('₹300 credited to your slice account\n\nHi Kamal,\n\n₹300 credited to your slice account xx9457 via UPI.\nFrom Kamal Sharma\nRRN 1000000052'))?.transfer);
@@ -419,15 +419,27 @@ process.exit(fail ? 1 : 0);
 
 {
   setOwnNames(['Kamal Nayan']);
-  const yes = ['Kamal Nayan', 'KAMAL NAYAN', 'Kamal', 'Nayan', 'Nayan Kamal', 'KAMAL NAYAN KUMAR', 'Mr Kamal Nayan Kumar', 'kamal'];
-  const no = ['Kamal Sharma', 'Nayan Patel', 'Kamala Devi', 'Prathmesh Ganesh Sikwal', 'Kamal Traders', 'Bhim'];
+  const yes = ['Kamal Nayan', 'KAMAL NAYAN', 'Nayan Kamal', 'KAMAL NAYAN KUMAR', 'Mr Kamal Nayan Kumar', 'kamal  nayan'];
+  const no = ['Kamal', 'Nayan', 'KAMAL', 'Kamal Sharma', 'Nayan Patel', 'Kamala Devi', 'Prathmesh Ganesh Sikwal', 'Kamal Traders', 'Bhim'];
   console.log((yes.every((n) => isOwnLoose(n)) ? 'PASS' : 'FAIL') + ' own-name includes: ' + yes.filter((n) => !isOwnLoose(n)).join('|'));
   console.log((no.every((n) => !isOwnLoose(n)) ? 'PASS' : 'FAIL') + ' own-name ambiguous/other stay normal: wrongly matched ' + no.filter((n) => isOwnLoose(n)).join('|'));
   const mk = (id: string, merchant: string, kind: string, source = 'sms') => ({ id, kind, amount: 100, merchant, category: kind === 'income' ? 'Other Income' : 'Other', date: '2026-11-29', source, createdAt: 1, orig: 'x' });
   const dbx: any = { ...emptyDB(), txns: [mk('1', 'Nayan Kamal', 'income'), mk('2', 'KAMAL NAYAN KUMAR', 'expense'), mk('3', 'Kamal Sharma', 'expense'), mk('4', 'Kamal', 'income', 'manual'), mk('5', 'Kamal', 'expense', 'email')] };
   const r = rederiveNames(dbx); const d2 = applyRederived(dbx, r.changes);
   const k = (id: string) => (d2.txns.find((x: any) => x.id === id) as any).kind;
-  console.log((k('1') === 'transfer' && k('2') === 'transfer' && k('5') === 'transfer' && k('3') === 'expense' && k('4') === 'income' ? 'PASS' : 'FAIL') + ' past rows: includes-match to Transfer, Kamal Sharma and manual rows untouched; totals ignore transfers');
-  const tt = totals(d2.txns as any); console.log((tt.income === 100 && tt.expense === 100 ? 'PASS' : 'FAIL') + ' totals (manual Kamal income + Kamal Sharma expense only) income ' + tt.income + ' expense ' + tt.expense);
+  console.log((k('1') === 'transfer' && k('2') === 'transfer' && k('5') === 'expense' && k('3') === 'expense' && k('4') === 'income' ? 'PASS' : 'FAIL') + ' past rows: includes-match to Transfer, Kamal Sharma and manual rows untouched; totals ignore transfers');
+  const tt = totals(d2.txns as any); console.log((tt.income === 100 && tt.expense === 200 ? 'PASS' : 'FAIL') + ' totals (manual Kamal income + Kamal Sharma expense only) income ' + tt.income + ' expense ' + tt.expense + ' (Kamal Sharma and lone Kamal are normal now)');
+  setOwnNames([]);
+}
+
+{
+  setOwnNames(['Kamal Nayan']);
+  const orig = 'Received \u20b9100 in your slice account. Transaction date 29-Nov-26 From Kamal RRN 633370725113 From Bhim';
+  const orig2 = 'Rs 250.00 debited from A/c xx1234 on 29-11-26. Sent to Nayan Ref No 123456789012. Avl Bal Rs 500';
+  const row = (id: string, merchant: string, o: string) => ({ id, kind: 'transfer', amount: 100, merchant, category: 'Transfer', userCat: true, date: '2026-11-29', source: 'email', createdAt: 1, orig: o });
+  const dbr: any = { ...emptyDB(), txns: [row('a', 'Kamal', orig), row('b', 'Nayan', orig2), row('c', 'Kamal Nayan', orig.replace('From Kamal', 'From Kamal Nayan')), { ...row('d', 'Kamal', 'Info: self transfer to own account From Kamal RRN 123456789012'), }] };
+  const r = rederiveNames(dbr); const d2 = applyRederived(dbr, r.changes); const g = (id: string) => d2.txns.find((x: any) => x.id === id) as any;
+  console.log((g('a').kind === 'income' && g('a').category !== 'Transfer' && g('b').kind === 'expense' && g('c').kind === 'transfer' ? 'PASS' : 'FAIL') + ' revert: lone Kamal back to income, lone Nayan back to expense (' + g('a').kind + '/' + g('a').category + ', ' + g('b').kind + '/' + g('b').category + '), full name stays Transfer');
+  console.log((g('d').kind === 'transfer' ? 'PASS' : 'FAIL') + ' revert: alert that says own account stays Transfer');
   setOwnNames([]);
 }

@@ -1,5 +1,5 @@
 import { DB } from './types';
-import { parseBankSMS, nameBeforeRrn, isOwnLoose, senderName } from './parse';
+import { parseBankSMS, nameBeforeRrn, isOwnLoose, isLoneOwnWord, isOwnTransfer, senderName } from './parse';
 import { WEAK_NAME, nameKey } from './dedupe';
 
 export interface Fix { toKind?: 'transfer' | 'income' | 'expense'; id: string; from: string; fromCat: string; to: string; toCat: string; why: string; amount: number; date: string }
@@ -54,7 +54,7 @@ export function applyIncomeFixes(db: DB, fixes: Fix[]): DB {
 }
 
 /** Every saved SMS / email row (expense and income) gets the name between "From"/"To" and RRN, unless the user typed that name himself. Cheap: one small match per row. */
-export interface Rederived { id: string; prev: string; to: string; prevKind: string; prevCat: string; toTransfer: boolean }
+export interface Rederived { id: string; prev: string; to: string; prevKind: string; prevCat: string; toTransfer: boolean; toKind?: string; toCat?: string }
 const srcText = (t: { orig?: string; raw?: string }) => t.orig || (t as any).raw || ''; // older rows may have only the flattened copy of the message
 export interface Unreadable { noMessage: number; noName: number; sample: string[] }
 /** Every saved row that has its alert text gets the name before RRN / Ref / UTR, unless he typed that name himself. Rows it cannot read are counted by reason. */
@@ -62,6 +62,11 @@ export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unrea
   const changes: Rederived[] = []; const un: Unreadable = { noMessage: 0, noName: 0, sample: [] };
   const generic = /^(?:(?:npci\s+)?bhim(?:\s+upi)?|help|bank credit|[a-z0-9 ]+ bank credit|unknown|cash|upi|slice)$/i;
   for (const t of db.txns) {
+    if ((t.kind as string) === 'transfer' && (t.source === 'sms' || t.source === 'email') && t.orig && isLoneOwnWord(t.merchant) && !isOwnTransfer(t.merchant, t.orig)) {
+      // moved to Transfer by an earlier build because the name was only "Kamal" / "Nayan": restore the real type from the message
+      const p = parseBankSMS(t.orig);
+      if (p && !p.transfer && (p.kind === 'income' || p.kind === 'expense')) { changes.push({ id: t.id, prev: t.merchant, to: t.merchant, prevKind: t.kind, prevCat: t.category, toTransfer: false, toKind: p.kind, toCat: p.category }); continue; }
+    }
     if (t.source === 'manual' || (t.kind as string) === 'transfer') continue;
     if (isOwnLoose(t.merchant)) { changes.push({ id: t.id, prev: t.merchant, to: t.merchant, prevKind: t.kind, prevCat: t.category, toTransfer: true }); continue; }
     const isGen = generic.test(t.merchant.trim());
@@ -79,5 +84,6 @@ export function rederiveNames(db: DB): { changes: Rederived[]; unreadable: Unrea
 }
 export function applyRederived(db: DB, changes: Rederived[]): DB {
   const to = new Map(changes.map((c) => [c.id, c]));
-  return { ...db, txns: db.txns.map((t) => { const c = to.get(t.id); if (!c) return t; return c.toTransfer ? { ...t, merchant: c.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: c.to }; }) };
+  return { ...db, txns: db.txns.map((t) => { const c = to.get(t.id); if (!c) return t; if (c.toKind) return { ...t, kind: c.toKind as any, category: c.toCat || t.category, userCat: false, merchant: c.to };
+    return c.toTransfer ? { ...t, merchant: c.to, kind: 'transfer' as const, category: 'Transfer', userCat: true } : { ...t, merchant: c.to }; }) };
 }

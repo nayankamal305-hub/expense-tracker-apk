@@ -115,14 +115,15 @@ function ownNames(): string[] {
   return out;
 }
 const toks = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
-/** Own-name check, by "includes": every word of the name is one of the user's words (Kamal, Nayan, Kamal Nayan), OR the name contains all words of a multi-word own name in any order with extra words allowed (Nayan Kamal, KAMAL NAYAN KUMAR). One shared word plus a different word (Kamal Sharma) is NOT own. */
+/** Own-name check by "includes": the name must contain ALL words of a multi-word own name (Kamal Nayan: Nayan Kamal, KAMAL NAYAN KUMAR, Mr Kamal Nayan). A lone Kamal / Nayan, or Kamal Sharma, is NOT own. A one-word profile name matches that word. */
 export function isOwnLoose(name: string): boolean {
-  const m = toks(name); if (!m.length) return false;
-  const own = new Set<string>(); const sets: string[][] = [];
-  for (const n of ownNames()) { const t = toks(n); sets.push(t); for (const w of t) own.add(w); }
-  if (m.every((w) => own.has(w))) return true;
-  const mw = new Set(m);
-  return sets.some((t) => t.length >= 2 && t.every((w) => mw.has(w)));
+  const mw = new Set(toks(name)); if (!mw.size) return false;
+  return ownNames().some((n) => { const t = toks(n); return t.length >= 1 && t.every((w) => mw.has(w)); });
+}
+/** A name that is only one of the user's words (lone Kamal / Nayan of a two-word profile name): earlier builds wrongly turned these into Transfer. */
+export function isLoneOwnWord(name: string): boolean {
+  const m = toks(name); if (m.length !== 1 || isOwnLoose(name)) return false;
+  return ownNames().some((n) => toks(n).includes(m[0]));
 }
 /** True when the other side is the user: their own name (profile name) or the alert says own account / self transfer. */
 export function isOwnTransfer(merchant: string, text: string): boolean {

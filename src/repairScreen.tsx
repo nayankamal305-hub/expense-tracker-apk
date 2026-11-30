@@ -14,7 +14,7 @@ export function RepairScreen({ db, update, back }: { db: DB; update: (fn: (d: DB
     <div className="screen">
       <button className="back-btn" onClick={back}>‹ Back</button>
       <div className="greet">Repair names and transfers</div>
-      {(() => { try { const c = JSON.parse(localStorage.getItem('names_check_v1953') || 'null'); if (!c) return null; return <div className="card"><div className="card-title">Name check (ran once on first open of this build)</div><div className="sub">{c.noMessage + c.noName === 0 ? 'Every saved alert has a sender name.' : `${c.noMessage} rows named Bhim/Help/Bank credit have no saved message. ${c.noName} rows have a message with no sender name in it.`}</div></div>; } catch { return null; } })()}
+      {(() => { try { const c = JSON.parse(localStorage.getItem('names_check_v1954') || 'null'); if (!c) return null; return <div className="card"><div className="card-title">Name check (ran once on first open of this build)</div><div className="sub">{c.noMessage + c.noName === 0 ? 'Every saved alert has a sender name.' : `${c.noMessage} rows named Bhim/Help/Bank credit have no saved message. ${c.noName} rows have a message with no sender name in it.`}</div></div>; } catch { return null; } })()}
       <div className="sub">Incomes whose name or category does not match their own SMS / email. Check the list, untick what is fine, then fix. Nothing changes until you tap Fix.</div>
       {fixes.length === 0 && <div className="empty">Nothing to repair. All income names match their messages.</div>}
       {fixes.map((f) => (
