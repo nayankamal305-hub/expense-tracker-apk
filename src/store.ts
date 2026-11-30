@@ -199,6 +199,7 @@ function mapMoney(db: any, f: (x: any) => any): any {
     accounts: (db.accounts || []).map((a: any) => ({ ...a, balance: f(a.balance) })),
     recurring: (db.recurring || []).map((r: any) => ({ ...r, amount: f(r.amount) })),
     trackers: (db.trackers || []).map((t: any) => (t.price != null ? { ...t, price: f(t.price) } : t)),
+    loans: db.loans ? db.loans.map((l: any) => ({ ...l, principal: f(l.principal), payments: (l.payments || []).map((p: any) => ({ ...p, interest: f(p.interest), principal: f(p.principal), added: f(p.added) })), ...(l.overrides ? { overrides: Object.fromEntries(Object.entries(l.overrides).map(([k, v]) => [k, f(v)])) } : {}) })) : db.loans,
     customCategories: (db.customCategories || []).map((c: any) => (c.budget != null ? { ...c, budget: f(c.budget) } : c)),
   };
 }
@@ -258,11 +259,14 @@ export function ruleCategory(db: DB, merchant: string): string | null {
 }
 
 /** Period range for a given period + anchor date (YYYY-MM-DD). Returns [start, end] inclusive. */
+export const monthStartDay = (): number => { const v = Math.round(Number(getSettings().monthStart) || 1); return v >= 2 && v <= 28 ? v : 1; };
 export function periodRange(period: 'month' | 'quarter' | 'year' | 'all', anchor: string, db: DB): [string, string] {
   const d = parseDate(anchor);
   const y = d.getFullYear();
   const m = d.getMonth();
   if (period === 'month') {
+    const S = monthStartDay();
+    if (S > 1) { const st = d.getDate() >= S ? new Date(y, m, S) : new Date(y, m - 1, S); return [toDateStr(st), toDateStr(new Date(st.getFullYear(), st.getMonth() + 1, S - 1))]; }
     return [toDateStr(new Date(y, m, 1)), toDateStr(new Date(y, m + 1, 0))];
   }
   if (period === 'quarter') {
@@ -295,7 +299,11 @@ export function txnsInRange(db: DB, start: string, end: string): Txn[] {
 
 export function shiftPeriod(anchor: string, period: 'month' | 'quarter' | 'year', dir: 1 | -1): string {
   const d = parseDate(anchor);
-  if (period === 'month') return toDateStr(new Date(d.getFullYear(), d.getMonth() + dir, 1));
+  if (period === 'month') {
+    const S = monthStartDay();
+    if (S > 1) { const st = d.getDate() >= S ? new Date(d.getFullYear(), d.getMonth(), S) : new Date(d.getFullYear(), d.getMonth() - 1, S); return toDateStr(new Date(st.getFullYear(), st.getMonth() + dir, S)); }
+    return toDateStr(new Date(d.getFullYear(), d.getMonth() + dir, 1));
+  }
   if (period === 'quarter') return toDateStr(new Date(d.getFullYear(), d.getMonth() + dir * 3, 1));
   return toDateStr(new Date(d.getFullYear() + dir, 0, 1));
 }
@@ -303,7 +311,11 @@ export function shiftPeriod(anchor: string, period: 'month' | 'quarter' | 'year'
 export function periodLabel(period: 'month' | 'quarter' | 'year' | 'all', anchor: string): string {
   const d = parseDate(anchor);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  if (period === 'month') return `${months[d.getMonth()]} ${d.getFullYear()}`;
+  if (period === 'month') {
+    const S = monthStartDay();
+    if (S > 1) { const st = d.getDate() >= S ? new Date(d.getFullYear(), d.getMonth(), S) : new Date(d.getFullYear(), d.getMonth() - 1, S); const en = new Date(st.getFullYear(), st.getMonth() + 1, S - 1); return `${S} ${months[st.getMonth()]} - ${en.getDate()} ${months[en.getMonth()]} ${en.getFullYear()}`; }
+    return `${months[d.getMonth()]} ${d.getFullYear()}`;
+  }
   if (period === 'quarter') return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
   if (period === 'year') return `${d.getFullYear()}`;
   return 'All time';

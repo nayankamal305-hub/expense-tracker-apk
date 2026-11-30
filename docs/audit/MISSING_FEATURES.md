@@ -18,3 +18,7 @@ Integer-paise storage (item 2), app lock with PIN and fingerprint (item 7), rele
 
 ## Done in v1.9.29
 Export with filters (CSV, Excel, PDF, JSON), Gmail check interval setting (default 30 minutes), edit, merge and delete for accounts and cards, a Settings screen (theme, accent colour, compact lists, paise display, start screen).
+
+## v1.9.30
+Added: Ledger and interest (lent or borrowed, simple or compound, monthly or yearly rate, payments, settle, add interest to income or expenses, edit any month, statement share), month start day for salary cycles (home, analysis, history; budgets stay by calendar month).
+Not built: multiple books, receipt scanning (OCR), bank connection. Bank connection in India needs a registered Account Aggregator partner and is not free. SMS and email reading stays the free way.

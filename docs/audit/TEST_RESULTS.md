@@ -62,3 +62,9 @@ A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebas
 - Generated PDF checked with pdfinfo and pdftotext (3 pages for 120 rows) and rendered to an image. Excel file opened with a spreadsheet library: two sheets, numeric amounts.
 - Browser test for settings, export in all four formats, and account edit and hide: 32 checks pass. Older tests 16, 17, 20, 23 to 28 pass with no failures.
 - Not tested: sharing a file through the Android share sheet, the 15 to 180 minute background Gmail interval on a real phone (the phone decides the exact run time).
+
+## v1.9.30 (build 43)
+- Unit checks: 88 pass (22 new for ledger interest, payments, settle, posting, paise round trip, backup merge, custom month start).
+- Browser run on a phone-size screen: new ledger entry, month-by-month interest, add to income, payment, mark settled, month start day 25 all pass.
+- Earlier browser tests (settings, export, accounts, lock, migration) still pass.
+- Not tested on a real phone.

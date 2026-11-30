@@ -28,6 +28,9 @@ export function SettingsScreen({ back, go }: { back: () => void; go: (s: string)
       <div className="card">
         <div className="card-title">Behaviour</div>
         {row('Open on', 'The screen the app starts on', <select className="btn-small" value={s.startTab} onChange={(e) => setSettings({ startTab: e.target.value as StartTab })}>{tabs.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>)}
+        {row('Month starts on day', 'For salary cycles. Home, analysis and history use this month. Budgets stay by calendar month', <select className="btn-small" value={s.monthStart} onChange={(e) => setSettings({ monthStart: Number(e.target.value) })}>{Array.from({ length: 28 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}</select>)}
+        {row('Ledger rate is per', 'Default for a new loan', <select className="btn-small" value={s.loanRate} onChange={(e) => setSettings({ loanRate: e.target.value as any })}><option value="month">Month</option><option value="year">Year</option></select>)}
+        {row('Ledger interest', 'Default for a new loan', <select className="btn-small" value={s.loanCompound ? 'c' : 's'} onChange={(e) => setSettings({ loanCompound: e.target.value === 'c' })}><option value="s">Simple</option><option value="c">Compound monthly</option></select>)}
         {row('Check Gmail every', 'While the app is open, and in the background on the phone (the phone may run it a little later to save battery)', <select className="btn-small" value={s.mailEvery} onChange={(e) => setSettings({ mailEvery: Number(e.target.value) })}><option value={15}>15 min</option><option value={30}>30 min</option><option value={60}>1 hour</option><option value={180}>3 hours</option><option value={0}>Manual only</option></select>)}
       </div>
       <div className="card">

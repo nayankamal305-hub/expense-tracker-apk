@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { curSym, getCurrency } from './currency';
 import { CurrencyScreen } from './currencyScreen';
 import { AutoAccountsScreen } from './accountsScreen';
+import { LedgerScreen } from './ledgerScreen';
 import { catIcon, NewCategorySheet } from './cat';
 import { DB, Txn, SplitShare, SplitGroup } from './types';
 import {
@@ -313,6 +314,7 @@ export default function App() {
       {screen === 'sms' && <SmsScreen ctx={moreCtx} />}
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
+      {screen === 'ledger' && <LedgerScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
       {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}

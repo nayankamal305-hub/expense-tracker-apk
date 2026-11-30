@@ -116,6 +116,18 @@ export interface CustomCategory {
   budget?: number;
 }
 
+export interface LoanPayment { id: string; date: string; interest: number; principal: number; added: number; note?: string } // rupees in memory (integer paise on disk); added = extra principal lent / borrowed
+export interface Loan {
+  id: string; name: string; phone?: string;
+  dir: 'lent' | 'borrowed'; // lent: they owe you. borrowed: you owe them
+  principal: number; rate: number; rateUnit: 'month' | 'year'; compound: boolean;
+  start: string; note?: string;
+  payments: LoanPayment[];
+  overrides?: Record<string, number>; // period start date -> interest amount fixed by the user
+  posted?: Record<string, string>; // period start date -> id of the expense / income entry made from that month's interest
+  settledOn?: string;
+}
+
 export interface DB {
   v: number;
   txns: Txn[];
@@ -144,6 +156,7 @@ export interface DB {
   gmailAccounts: string[]; // extra Gmail accounts used to read bank emails
   groups: SplitGroup[];
   trackers: Tracker[];
+  loans?: Loan[];
 }
 
 export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [
@@ -158,6 +171,7 @@ export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [
   { name: 'Education', color: '#70a1ff' },
   { name: 'Travel', color: '#7bed9f' },
   { name: 'Personal', color: '#f368e0' },
+  { name: 'Interest', color: '#e17055' },
   { name: 'Other', color: '#8395a7' },
 ];
 
