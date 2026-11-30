@@ -115,6 +115,6 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "Mirror (pinned, never stale): https://cdn.jsdelivr.net/gh/${{ github.repository }}@$SHA/ExpenseTracker.apk"
           echo "Mirror (raw): https://raw.githubusercontent.com/${{ github.repository }}/$SHA/ExpenseTracker.apk"
-          gh release edit "test-build-${{ github.run_number }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one. Mirror: https://cdn.jsdelivr.net/gh/${{ github.repository }}@$SHA/ExpenseTracker.apk"
+          gh release edit "test-build-${{ github.run_number }}" --repo "${{ github.repository }}" --notes "APK built by GitHub Actions from commit ${{ github.sha }}, signed with a stable key so later builds install over this one. Mirror: https://cdn.jsdelivr.net/gh/${{ github.repository }}@$SHA/ExpenseTracker.apk"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
