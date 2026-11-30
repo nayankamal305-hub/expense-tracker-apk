@@ -121,3 +121,20 @@ export function statementText(l: Loan, today: string, fmt: (n: number) => string
   lines.push('', `Interest so far ${fmt(c.interestAccrued)}, paid ${fmt(c.interestPaid)}, due ${fmt(c.interestDue)}`, `Principal left ${fmt(c.principalOut)}`, `Total due ${fmt(c.totalDue)}${l.settledOn ? ' (settled on ' + l.settledOn + ')' : ''}`);
   return lines.join('\n');
 }
+
+/** Fill the message template. Placeholders: {name} {principal} {original} {rate} {start} {months} {paid} {due} {total} {accruing} */
+export function buildLoanMessage(l: Loan, today: string, template: string, fmt: (n: number) => string): string {
+  const c = computeLoan(l, today);
+  const mon = c.rows.filter((r) => r.status !== 'accruing').map((r) => `${r.from} to ${r.to}: ${fmt(r.interest)} ${r.status === 'paid' ? '(paid)' : r.status === 'part' ? `(part paid ${fmt(r.paid)})` : '(due)'}`).join('\n');
+  const map: Record<string, string> = { name: l.name.split(' ')[0], principal: fmt(c.principalOut), original: fmt(l.principal), rate: `${l.rate}% per ${l.rateUnit}${l.compound ? ' (compound)' : ''}`, start: l.start, months: mon || 'No month is complete yet.', paid: fmt(c.interestPaid), due: fmt(c.interestDue), total: fmt(c.totalDue), accruing: fmt(c.accruing) };
+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m));
+}
+/** Open entries (money lent) with interest due now. */
+export function loansWithDue(loans: Loan[], today: string): Loan[] { return loans.filter((l) => l.dir === 'lent' && !l.settledOn && computeLoan(l, today).interestDue > 0); }
+/** Dates in the next `days` days (after today) on which a new month of interest falls due and is still unpaid then. */
+export function upcomingDue(l: Loan, today: string, days = 62): string[] {
+  if (l.settledOn || l.dir !== 'lent') return [];
+  const out: string[] = []; const lim = new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10);
+  for (let i = 1; i < 1200; i++) { const d = addMonths(l.start, i); if (d > lim) break; if (d > today && computeLoan(l, d).interestDue > 0) out.push(d); }
+  return out;
+}

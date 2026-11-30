@@ -73,3 +73,6 @@ A physical phone, real SMS and notifications, live Gmail and Drive sync, Firebas
 - Receipts: photos are shrunk (longest side 1600 px, JPEG) and kept in the phone's own store with a small preview for lists. Old receipts are moved there on first start. Gallery with search, date, category and account filters, open, zoom, share, replace, delete. Browser test passes: 2 old receipts moved, main data stays small, previews about 3 KB, full photo about 120 KB.
 - Ledger: payments always clear interest first, then principal. Each payment is its own entry in the payment history. 90 unit checks pass.
 - Not tested on a real phone. Share sheet and camera need a real phone.
+
+## v1.9.32 (build 45)
+- Ledger WhatsApp: message template you can edit, per-entry button, "interest due now" list with one Send per entry, reminder notification on each due date. WhatsApp always needs one tap on Send inside WhatsApp. 94 unit checks pass. Browser test checks the link and message text. Notifications and WhatsApp not tested on a real phone.

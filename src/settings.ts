@@ -1,8 +1,9 @@
 /* App settings that every user can change (More > Settings). Stored on the phone and saved inside backups. */
 export type StartTab = 'home' | 'analyse' | 'history' | 'bills' | 'more';
-export interface Settings { mailEvery: number; decimals: boolean; startTab: StartTab; accent: string; compact: boolean; monthStart: number; loanRate: 'month' | 'year'; loanCompound: boolean }
+export interface Settings { mailEvery: number; decimals: boolean; startTab: StartTab; accent: string; compact: boolean; monthStart: number; loanRate: 'month' | 'year'; loanCompound: boolean; loanMsg: string }
 const K = 'et_settings_v1';
-export const DEFAULTS: Settings = { mailEvery: 30, decimals: false, startTab: 'home', accent: '', compact: false, monthStart: 1, loanRate: 'month', loanCompound: false };
+export const DEFAULT_LOAN_MSG = 'Hi {name}, this is a reminder about the money I gave you.\nPrincipal left: {principal}\nInterest rate: {rate}\n{months}\nInterest paid so far: {paid}\nInterest due now: {due}\nTotal to pay: {total}\nPlease pay when you can. Thank you.';
+export const DEFAULTS: Settings = { mailEvery: 30, decimals: false, startTab: 'home', accent: '', compact: false, monthStart: 1, loanRate: 'month', loanCompound: false, loanMsg: DEFAULT_LOAN_MSG };
 export const ACCENTS: { name: string; color: string }[] = [
   { name: 'Mint', color: '' }, { name: 'Lime', color: '#c8f542' }, { name: 'Sky', color: '#5ab0ff' }, { name: 'Violet', color: '#b18cff' },
   { name: 'Orange', color: '#ffa94d' }, { name: 'Pink', color: '#ff7eb6' }, { name: 'Gold', color: '#f5c542' },

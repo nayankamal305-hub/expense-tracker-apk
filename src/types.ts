@@ -126,6 +126,8 @@ export interface Loan {
   overrides?: Record<string, number>; // period start date -> interest amount fixed by the user
   posted?: Record<string, string>; // period start date -> id of the expense / income entry made from that month's interest
   settledOn?: string;
+  remind?: boolean; // reminder notification on each due date
+  lastMsg?: string; // date the WhatsApp message was last opened for this entry
 }
 
 export interface DB {

@@ -1,17 +1,30 @@
 import { useMemo, useState } from 'react';
 import { DB, Loan } from './types';
 import { fmtINR, todayStr, uid } from './store';
-import { getSettings } from './settings';
-import { computeLoan, splitPayment, addPayment, settleLoan, reopenLoan, summarizeLoans, postInterest, unpostInterest, statementText, monthlyPct } from './ledger';
+import { getSettings, setSettings, DEFAULT_LOAN_MSG } from './settings';
+import { Share } from '@capacitor/share';
+import { waNumber } from './extra';
+import { computeLoan, splitPayment, addPayment, settleLoan, reopenLoan, summarizeLoans, buildLoanMessage, loansWithDue, postInterest, unpostInterest, statementText, monthlyPct } from './ledger';
 
-const emptyLoan = (): Loan => ({ id: uid(), name: '', dir: 'lent', principal: 0, rate: 2, rateUnit: getSettings().loanRate, compound: getSettings().loanCompound, start: todayStr(), payments: [] });
+/** Open WhatsApp with the message ready (one tap to send in WhatsApp). With no phone number, the share sheet opens instead. */
+async function openWhatsApp(l: Loan, today: string): Promise<string> {
+  const text = buildLoanMessage(l, today, getSettings().loanMsg || DEFAULT_LOAN_MSG, fmtINR);
+  const n = waNumber(l.phone);
+  if (!n) { try { await Share.share({ text, dialogTitle: `Send to ${l.name}` }); } catch { /* cancelled */ } return 'No phone number saved, so the share sheet opened. Pick WhatsApp.'; }
+  window.open(`https://wa.me/${n}?text=${encodeURIComponent(text)}`, '_blank');
+  return '';
+}
+const emptyLoan = (): Loan => ({ id: uid(), name: '', dir: 'lent', principal: 0, rate: 2, remind: true, rateUnit: getSettings().loanRate, compound: getSettings().loanCompound, start: todayStr(), payments: [] });
 
-export function LedgerScreen({ db, update, back }: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void }) {
+export function LedgerScreen({ db, update, back, showDue }: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void; showDue?: boolean }) {
   const loans = db.loans || [];
   const today = todayStr();
   const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<Loan | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const [tpl, setTpl] = useState(getSettings().loanMsg || DEFAULT_LOAN_MSG); const [tplOpen, setTplOpen] = useState(false); const [wmsg, setWmsg] = useState('');
+  const due = useMemo(() => loansWithDue(loans, today), [db.loans]);
+  const sendTo = async (l: Loan) => { const m = await openWhatsApp(l, today); setWmsg(m); save({ ...l, lastMsg: today }); };
   const sum = useMemo(() => summarizeLoans(loans, today), [db.loans]);
   const save = (l: Loan) => update((d) => ({ ...d, loans: (d.loans || []).some((x) => x.id === l.id) ? d.loans!.map((x) => (x.id === l.id ? l : x)) : [l, ...(d.loans || [])] }));
   if (edit) return <LoanForm init={edit} isNew={!loans.some((x) => x.id === edit.id)} onCancel={() => setEdit(null)} onSave={(l) => { save(l); setEdit(null); }} />;
@@ -37,6 +50,23 @@ export function LedgerScreen({ db, update, back }: { db: DB; update: (fn: (d: DB
         <div><div className="stat-label">To receive</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(sum.toReceive)}</div><div className="sub">interest due {fmtINR(sum.intDueIn)}</div></div>
         <div><div className="stat-label">To pay</div><div className="stat-val" style={{ color: 'var(--neg)' }}>{fmtINR(sum.toPay)}</div><div className="sub">interest due {fmtINR(sum.intDueOut)}</div></div>
       </div></div>
+      {due.length > 0 && (
+        <div className="card" style={showDue ? { outline: '2px solid var(--accent)' } : undefined}>
+          <div className="card-title">Interest due now ({due.length})</div>
+          {due.map((l) => (<div key={l.id} className="kv" style={{ alignItems: 'center', gap: 8 }}><span style={{ flex: 1 }}>{l.name}<div className="sub">due {fmtINR(computeLoan(l, today).interestDue)}{l.lastMsg ? ` · message opened ${l.lastMsg}` : ''}</div></span><button className="btn-small" onClick={() => sendTo(l)}>WhatsApp</button></div>))}
+          {due.length > 1 && <button className="btn-small" style={{ marginTop: 6 }} onClick={() => { const next = due.find((l) => l.lastMsg !== today) || due[0]; sendTo(next); }}>Send next ({due.filter((l) => l.lastMsg !== today).length} left today)</button>}
+          <div className="sub" style={{ marginTop: 6 }}>WhatsApp opens with the message filled in. You tap Send in WhatsApp. The app cannot send it by itself.</div>
+          {wmsg && <div className="sub">{wmsg}</div>}
+        </div>
+      )}
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}><div className="card-title">Reminder message</div><button className="btn-small" onClick={() => setTplOpen(!tplOpen)}>{tplOpen ? 'Hide' : 'Edit'}</button></div>
+        {tplOpen && <>
+          <textarea className="input" rows={8} value={tpl} onChange={(e) => setTpl(e.target.value)} />
+          <div className="sub">You can use: {'{name} {principal} {original} {rate} {start} {months} {paid} {due} {total} {accruing}'}</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}><button className="btn-small" onClick={() => setSettings({ loanMsg: tpl })}>Save message</button><button className="btn-small" onClick={() => { setTpl(DEFAULT_LOAN_MSG); setSettings({ loanMsg: DEFAULT_LOAN_MSG }); }}>Reset</button></div>
+        </>}
+      </div>
       <button className="btn-primary" onClick={() => setEdit(emptyLoan())}>+ New entry</button>
       {open.length === 0 && <div className="empty">No open entries. Add money you lent or borrowed to track its interest month by month.</div>}
       {open.map(card)}
@@ -70,6 +100,7 @@ function LoanForm({ init, isNew, onSave, onCancel }: { init: Loan; isNew: boolea
         <select className="input" value={l.compound ? 'c' : 's'} onChange={(e) => setL({ ...l, compound: e.target.value === 'c' })}><option value="s">Simple interest</option><option value="c">Compound (unpaid interest also earns)</option></select>
         <div className="sub">Start date</div>
         <input className="input" type="date" value={l.start} onChange={(e) => setL({ ...l, start: e.target.value })} />
+        {l.dir === 'lent' && <label className="kv" style={{ alignItems: 'center' }}><span>Remind me on each due date<div className="sub">A notification opens WhatsApp with your message ready</div></span><input type="checkbox" checked={!!l.remind} onChange={(e) => setL({ ...l, remind: e.target.checked })} /></label>}
         <input className="input" placeholder="Note (optional)" value={l.note || ''} onChange={(e) => setL({ ...l, note: e.target.value })} />
         <div className="sub" style={{ marginTop: 6 }}>Interest is charged on the same day each month as the start date.</div>
       </div>
@@ -160,10 +191,13 @@ function LoanDetail({ loan, db, update, save, back, edit, remove }: { loan: Loan
           ? <button className="btn-primary" onClick={() => { if (window.confirm(`Mark settled today? The part month is charged by days. Interest ${fmtINR(computeLoan({ ...loan, settledOn: today }, today).interestDue)} and principal ${fmtINR(c.principalOut)} are recorded as paid.`)) save(settleLoan(loan, today)); }}>Mark fully settled</button>
           : <button className="btn-small" onClick={() => save(reopenLoan(loan))}>Reopen</button>}
         <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+          {lent && <button className="btn-small" onClick={async () => { setMsg(await openWhatsApp(loan, today) || 'WhatsApp opened'); save({ ...loan, lastMsg: today }); }}>WhatsApp message</button>}
+          {lent && <label className="sub" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!loan.remind} onChange={(e) => save({ ...loan, remind: e.target.checked })} />Remind on due dates</label>}
           <button className="btn-small" onClick={edit}>Edit entry</button>
           <button className="btn-small" onClick={async () => { const txt = statementText(loan, today, fmtINR); try { if ((navigator as any).share) await (navigator as any).share({ text: txt }); else { await navigator.clipboard.writeText(txt); setMsg('Statement copied'); } } catch { /* ignore */ } }}>Share statement</button>
           <button className="btn-small" onClick={() => { if (confirm === 'x') remove(); else setConfirm('x'); }}>{confirm ? 'Tap again to delete' : 'Delete'}</button>
         </div>
+        {loan.lastMsg && <div className="sub">Message last opened {loan.lastMsg}</div>}
         {msg && <div className="sub">{msg}</div>}
       </div>
     </div>

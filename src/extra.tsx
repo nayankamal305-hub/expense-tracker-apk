@@ -242,7 +242,7 @@ export function duesFor(db: DB, name: string, onlyPublic: boolean) {
   }
   return { total: round2(total), items, phone };
 }
-function waNumber(p?: string): string | null {
+export function waNumber(p?: string): string | null {
   if (!p) return null;
   let d = p.replace(/[^\d+]/g, '');
   const plus = d.startsWith('+'); d = d.replace(/\D/g, '');

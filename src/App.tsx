@@ -3,6 +3,7 @@ import { curSym, getCurrency } from './currency';
 import { CurrencyScreen } from './currencyScreen';
 import { AutoAccountsScreen } from './accountsScreen';
 import { LedgerScreen } from './ledgerScreen';
+import { scheduleLoanReminders, registerLoanTap } from './loanRemind';
 import { ReceiptsScreen, pickReceipt, Thumb, ReceiptViewer } from './receiptsScreen';
 import { deleteReceipt, saveReceipt } from './receipts';
 import { catIcon, NewCategorySheet } from './cat';
@@ -124,7 +125,9 @@ export default function App() {
     return () => { h?.remove(); };
   }, []);
 
-  useEffect(() => { registerTrackerActions((fn) => setDb(fn)); }, []);
+  useEffect(() => { registerTrackerActions((fn) => setDb(fn)); registerLoanTap(() => { setScreen('ledger'); setDueFocus(true); }); }, []);
+  const [dueFocus, setDueFocus] = useState(false);
+  useEffect(() => { scheduleLoanReminders(db.loans || []); }, [JSON.stringify((db.loans || []).map((l) => [l.id, l.remind, l.settledOn, l.payments.length, l.principal, l.rate, l.start]))]);
 
   // Keep the native background worker (closed-app backup + email fetch) up to date
   useEffect(() => {
@@ -319,7 +322,7 @@ export default function App() {
       {screen === 'email' && <EmailScreen ctx={moreCtx} />}
       {screen === 'import' && <ImportScreen ctx={moreCtx} />}
       {screen === 'receipts' && <ReceiptsScreen db={db} update={update} back={() => setScreen(null)} openTxn={(t) => { setScreen(null); setDetail(t); }} />}
-      {screen === 'ledger' && <LedgerScreen db={db} update={update} back={() => setScreen(null)} />}
+      {screen === 'ledger' && <LedgerScreen db={db} update={update} showDue={dueFocus} back={() => { setScreen(null); setDueFocus(false); }} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
       {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}

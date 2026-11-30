@@ -7,7 +7,7 @@ import { isDup, dedupeList, mergeBackup } from '../src/dedupe';
 import { summarize, assignAccounts } from '../src/accounts';
 import { filterTxns, toRows, totals, buildCSV, buildPDF, buildXLSX, buildJSON } from '../src/exportCore';
 import { setSettings } from '../src/settings';
-import { computeLoan, addMonths, splitPayment, addPayment, settleLoan, summarizeLoans, postInterest, unpostInterest } from '../src/ledger';
+import { computeLoan, addMonths, buildLoanMessage, loansWithDue, upcomingDue, splitPayment, addPayment, settleLoan, summarizeLoans, postInterest, unpostInterest } from '../src/ledger';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -216,6 +216,11 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   const pd = fromPaiseDB(toPaiseDB({ ...d0, loans: [addPayment({ ...L, principal: 1234.56 }, { date: '2026-02-01', interest: 1.1, principal: 2.2 })] }));
   eq('ledger money survives paise round trip', [pd.loans![0].principal, pd.loans![0].payments[0].interest, pd.loans![0].payments[0].principal], [1234.56, 1.1, 2.2]);
   eq('ledger survives backup merge', mergeBackup(emptyDB(), d0 as any).loans?.length, 1);
+  const msg = buildLoanMessage(addPayment(L, { date: '2026-04-30', interest: 200, principal: 0 }), '2026-05-15', 'Hi {name}\n{months}\nPaid {paid} Due {due} Total {total} {rate} {zzz}', (n) => 'R' + n);
+  t('whatsapp message has the details', msg.includes('Hi Ravi') && msg.includes('R400 (due)') === false && msg.includes('Paid R200 Due R400 Total R10400 2% per month {zzz}') && msg.includes('2026-01-31 to 2026-02-28: R200 (paid)'), msg);
+  eq('due list only has lent entries with interest due', loansWithDue([L, { ...L, id: 'b', dir: 'borrowed' }, { ...L, id: 'n', start: '2026-05-10' }], '2026-05-15').map((x) => x.id), ['l1']);
+  eq('upcoming due date after the next month ends', upcomingDue({ ...L, start: '2026-03-10' }, '2026-04-20'), ['2026-05-10', '2026-06-10']);
+  eq('no upcoming reminder once settled', upcomingDue({ ...L, settledOn: '2026-02-01' }, '2026-04-20'), []);
   // custom month start
   setSettings({ monthStart: 25 });
   eq('month starts on 25th (after 25)', periodRange('month', '2026-11-27', emptyDB()), ['2026-11-25', '2026-12-24']);
