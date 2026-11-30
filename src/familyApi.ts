@@ -10,7 +10,7 @@ export type FamKind = 'family' | 'function';
 export interface FamMine { fid: string; name: string; kind: FamKind; role: 'admin' | 'member'; code: string; share: boolean; since: number } // share = auto-share my transactions (family only)
 export interface FamInfo { id: string; name: string; kind: FamKind; admin: string; adminName: string; budgetPaise: number; code: string; created: number }
 export interface FamMember { id: string; role: 'admin' | 'member'; name: string; canAdd: boolean }
-export interface FamTx { id: string; by: string; byName: string; amountPaise: number; kind: 'expense' | 'income'; merchant: string; category: string; date: string; time?: string; note?: string; at: number }
+export interface FamTx { id: string; by: string; byName: string; amountPaise: number; kind: 'expense' | 'income'; merchant: string; category: string; date: string; time?: string; note?: string; at: number; split?: { total: number; mine: number; shares: { name: string; share: number; settled: boolean }[] } }
 export interface FamData { info: FamInfo; members: FamMember[]; tx: FamTx[]; fetched: number; from: string }
 
 const K_MINE = 'fam_mine_v1', K_OUT = 'fam_outbox_v1', K_SENT = 'fam_sent_v1', K_CACHE = 'fam_cache_v1';
@@ -152,7 +152,7 @@ export async function addFamTx(fid: string, merchant: string, amountRupees: numb
 export async function removeFamTx(fid: string, id: string) { await enqueue([{ path: `families/${fid}/tx/${id}`, data: null }]); return flushOutbox(); }
 
 /* ---------- automatic share of my own transactions to my Family groups ---------- */
-const sig = (t: Txn) => `${t.amount}|${t.merchant}|${t.category}|${t.date}|${t.time || ''}|${t.kind}|${t.note || ''}`;
+const sig = (t: Txn) => `${t.amount}|${t.merchant}|${t.category}|${t.date}|${t.time || ''}|${t.kind}|${t.note || ''}|${(t.splits || []).map((x) => x.name + x.share + x.settled).join(',')}`;
 /** Compares the phone ledger with what was already sent and queues the changes. Cheap: runs after each change, sends only the difference. */
 export async function syncShared(db: DB): Promise<number> {
   const mine = (await famMine()).filter((m) => m.kind === 'family');
@@ -166,7 +166,7 @@ export async function syncShared(db: DB): Promise<number> {
     if (f.share) for (const t of db.txns) {
       if (t.kind !== 'expense' || t.createdAt < f.since) continue;
       const h = sig(t); if (rec[t.id] === h) continue;
-      ops.push({ path: `families/${f.fid}/tx/${t.id}`, data: { by: s.uid, byName: name, amountPaise: toPaise(t.amount), kind: 'expense', merchant: t.merchant.slice(0, 60), category: t.category, date: t.date, time: t.time || timeOf(t.createdAt), note: (t.note || '').slice(0, 120), at: t.createdAt } });
+      ops.push({ path: `families/${f.fid}/tx/${t.id}`, data: { by: s.uid, byName: name, amountPaise: toPaise(t.amount), kind: 'expense', merchant: t.merchant.slice(0, 60), category: t.category, date: t.date, time: t.time || timeOf(t.createdAt), note: (t.note || '').slice(0, 120), at: t.createdAt, ...(t.splits?.length ? { split: { total: toPaise(t.amount), mine: toPaise(Math.max(0, t.amount - t.splits.reduce((a, x) => a + x.share, 0))), shares: t.splits.map((x) => ({ name: x.name.slice(0, 40), share: toPaise(x.share), settled: !!x.settled })) } } : {}) } });
       rec[t.id] = h;
     }
     // deleted on this phone: remove it from the group too (switching sharing off keeps what was already shared)

@@ -1,6 +1,6 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
 import { parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
-import { balances, GroupData } from '../src/cloud';
+import { balances, GroupData, enc, dec } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
 import { isDup, dedupeList, mergeBackup } from '../src/dedupe';
@@ -384,4 +384,9 @@ process.exit(fail ? 1 : 0);
   const nm = (x: string) => parseBankSMS(x)?.merchant;
   console.log((nm(ml) === 'Prathmesh Ganesh Sikwal' ? 'PASS' : 'FAIL') + ' real Slice email: From / name / RRN / number on separate lines, trailing From Bhim ignored');
   console.log((nm(ml.replace(/\n/g, ' ')) === 'Prathmesh Ganesh Sikwal' ? 'PASS' : 'FAIL') + ' same mail flattened to one line (notification)');
+}
+
+{
+  const split = { total: 30000, mine: 10000, shares: [{ name: 'Asha', share: 10000, settled: false }, { name: 'Ravi', share: 10000, settled: true }] };
+  console.log((JSON.stringify(dec(enc({ split })).split) === JSON.stringify(split) ? 'PASS' : 'FAIL') + ' family split details survive cloud encoding');
 }

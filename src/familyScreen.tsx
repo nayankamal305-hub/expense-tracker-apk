@@ -66,6 +66,7 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
   const [me, setMe] = useState('');
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [pending, setPending] = useState(0);
   const [amt, setAmt] = useState(''); const [shop, setShop] = useState(''); const [cat, setCat] = useState('Other'); const [note, setNote] = useState('');
+  const [catF, setCatF] = useState(''); const [openTx, setOpenTx] = useState('');
   const [bud, setBud] = useState(''); const [share, setShr] = useState(mine.share); const [code, setCode] = useState(mine.code); const [sure, setSure] = useState('');
   const isFn = mine.kind === 'function';
   const cats = useMemo(() => allCategories(db).map((c) => c.name), [db]);
@@ -92,6 +93,8 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
   const total = d ? sum(d.tx) : 0;
   const limit = d?.info.budgetPaise || 0;
   const per = useMemo(() => { const m = new Map<string, { name: string; p: number }>(); d?.tx.forEach((t) => { const e = m.get(t.by) || { name: t.byName, p: 0 }; e.p += t.kind === 'income' ? 0 : t.amountPaise; m.set(t.by, e); }); return [...m.values()].sort((a, b) => b.p - a.p); }, [d]);
+  const byCat = useMemo(() => { const m = new Map<string, number>(); d?.tx.forEach((t) => { if (t.kind !== 'income') m.set(t.category, (m.get(t.category) || 0) + t.amountPaise); }); return [...m.entries()].sort((a, b) => b[1] - a[1]); }, [d]);
+  const shown = useMemo(() => (d?.tx || []).filter((t) => !catF || t.category === catF), [d, catF]);
   const act = async (fn: () => Promise<any>, ok = '') => { setBusy(true); try { await fn(); if (ok) setMsg(ok); await refresh(); } catch (e) { setMsg(errText(e)); } setBusy(false); };
 
   return (
@@ -111,6 +114,11 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
       {per.length > 0 && (
         <div className="card"><div className="card-title">Each member spent</div>
           {per.map((p) => <div key={p.name + p.p} className="kv"><span>{p.name}</span><b>{money(p.p)}</b></div>)}
+        </div>
+      )}
+      {byCat.length > 0 && (
+        <div className="card"><div className="card-title">Spent on what</div>
+          {byCat.map(([c, p]) => <button key={c} className="kv" style={{ background: 'none', border: 0, width: '100%', color: 'inherit', fontWeight: catF === c ? 700 : 400 }} onClick={() => setCatF(catF === c ? '' : c)}><span>{c}</span><b>{money(p)}</b></button>)}
         </div>
       )}
       {!isFn && (
@@ -133,15 +141,26 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
       )}
       <div className="card">
         <div className="card-title">{isFn ? 'All expenses' : 'This month'}</div>
-        {d && d.tx.length === 0 && <div className="sub">Nothing yet.</div>}
-        {d?.tx.slice(0, 80).map((t) => (
-          <div key={t.id} className="kv" style={{ alignItems: 'center', gap: 8 }}>
-            <span style={{ flex: 1, minWidth: 0 }}>{t.merchant}<div className="sub">{t.byName} · {dayLabel(t.date, t.time)} · {t.category}{t.note ? ` · ${t.note}` : ''}</div></span>
+        {byCat.length > 0 && <select className="input" value={catF} onChange={(e) => setCatF(e.target.value)}><option value="">All categories</option>{byCat.map(([c]) => <option key={c} value={c}>{c}</option>)}</select>}
+        {d && shown.length === 0 && <div className="sub">Nothing yet.</div>}
+        {shown.slice(0, 80).map((t) => (
+          <div key={t.id}>
+          <div className="kv" style={{ alignItems: 'center', gap: 8 }} onClick={() => setOpenTx(openTx === t.id ? '' : t.id)}>
+            <span style={{ flex: 1, minWidth: 0 }}>{t.merchant}<div className="sub">{t.byName} · {dayLabel(t.date, t.time)} · {t.category}{t.note ? ` · ${t.note}` : ''}{t.split ? ' · split' : ''}</div></span>
             <b>{money(t.amountPaise)}</b>
-            {(isFn && (admin || t.by === me)) && <button className="btn-small" onClick={() => act(() => removeFamTx(mine.fid, t.id))}>✕</button>}
+            {(isFn && (admin || t.by === me)) && <button className="btn-small" onClick={(e) => { e.stopPropagation(); act(() => removeFamTx(mine.fid, t.id)); }}>✕</button>}
+          </div>
+          {openTx === t.id && <div className="sub" style={{ padding: '4px 0 8px' }}>
+            <div>Paid by <b>{t.byName}</b> · {t.date}{t.time ? ' ' + t.time : ''} · {t.category}</div>
+            {t.split ? <>
+              <div>Split transaction: total <b>{money(t.split.total)}</b></div>
+              <div>{t.byName} (paid, own share): {money(t.split.mine)}</div>
+              {t.split.shares.map((x, i) => <div key={i}>{x.name}: {money(x.share)} {x.settled ? '✓ paid back' : 'pending'}</div>)}
+            </> : <div>Not split.</div>}
+          </div>}
           </div>
         ))}
-        {d && d.tx.length > 80 && <div className="sub">Showing the latest 80 of {d.tx.length}.</div>}
+        {d && shown.length > 80 && <div className="sub">Showing the latest 80 of {shown.length}.</div>}
         <button className="btn-small" onClick={refresh}>Refresh</button>
       </div>
       <div className="card">
