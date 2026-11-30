@@ -162,8 +162,37 @@ export function freshItems<D extends { txns: any[]; review: any[]; seen?: string
   return out;
 }
 /** Use inside update(): adds only new items to Review and remembers them forever. */
-export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[] }>(d: D, items: any[]): { review: any[]; seen: string[] } {
-  const f = freshItems(d, items);
+export function nameFor(rules: Record<string, string> | undefined, merchant: string): string | null {
+  const k = payeeKey(merchant);
+  if (!k || !rules) return null;
+  if (rules[k]) return rules[k];
+  for (const rk of Object.keys(rules)) if (samePayee(rk, merchant)) return rules[rk];
+  return null;
+}
+export interface NameChange { list: 'txns' | 'review'; id: string; prev: string; prevRenamed?: boolean }
+/** The user renamed one item of a receiver: every item of that receiver gets the new name, and future ones too. */
+export function applyPayeeRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, srcId: string, oldName: string, newName: string): { db: D; changes: NameChange[]; others: number } {
+  const changes: NameChange[] = [];
+  const ok = payeeKey(oldName);
+  if (!ok || !newName.trim() || payeeKey(newName) === ok && newName === oldName) return { db, changes, others: 0 };
+  const flat = (x: string) => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hit = (t: any) => t.id !== srcId && t.merchant !== newName && (samePayee(t.merchant, oldName) || (ok.length >= 5 && flat(t.orig || '').includes(flat(ok)) && (!payeeKey(t.merchant) || !t.renamed)));
+  const map = (list: 'txns' | 'review') => (db[list] as any[]).map((t) => {
+    if (!hit(t)) return t;
+    changes.push({ list, id: t.id, prev: t.merchant, prevRenamed: t.renamed });
+    return { ...t, merchant: newName.trim(), renamed: true };
+  });
+  const rules = { ...(db.nameRules || {}), [ok]: newName.trim() };
+  const nk = payeeKey(newName); if (nk) rules[nk] = newName.trim();
+  return { db: { ...db, txns: map('txns'), review: map('review'), nameRules: rules }, changes, others: changes.length };
+}
+export function undoRename<D extends { txns: any[]; review: any[]; nameRules?: Record<string, string> }>(db: D, changes: NameChange[], rules: Record<string, string> | undefined): D {
+  const by = new Map(changes.map((c) => [c.id, c]));
+  const fix = (t: any) => { const c = by.get(t.id); return c ? { ...t, merchant: c.prev, renamed: c.prevRenamed } : t; };
+  return { ...db, txns: db.txns.map(fix), review: db.review.map(fix), nameRules: rules };
+}
+export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[]; nameRules?: Record<string, string> }>(d: D, items: any[]): { review: any[]; seen: string[] } {
+  const f = freshItems(d, items).map((i) => { const n = nameFor(d.nameRules, i.merchant); return n ? { ...i, merchant: n, renamed: true } : i; });
   return { review: [...f, ...d.review], seen: markSeen(d.seen, f) };
 }
 /** Restore = merge: by transaction id, then by payment identity. Never appends the same payment again. */

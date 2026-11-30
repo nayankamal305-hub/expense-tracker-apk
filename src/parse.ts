@@ -68,7 +68,7 @@ export function detectKind(text: string): 'expense' | 'income' {
   return d <= c ? 'expense' : 'income';
 }
 
-const NOISE = /^(your|you|the|a|an|my|our|this|that|account|a\/c|ac|bank|card|credit|debit|rs|inr|date|dated|ref|refno|upi|txn|transaction|information|info|details|any|further|more|us|customer|contact|call|branch|vpa|payee|beneficiary|merchant|not|if|is|has|was|on|in)$/i;
+const NOISE = /^(your|you|the|a|an|my|our|this|that|account|a\/c|ac|bank|card|credit|debit|rs|inr|date|dated|ref|refno|upi|txn|transaction|information|info|details|any|further|more|us|customer|contact|call|branch|vpa|payee|beneficiary|merchant|not|if|is|has|was|on|in|help|helpline|support|care|customer|assist|assistance|please|kindly|refer|visit|click|tap|note|alert|dear|sir|madam|sender|remitter|payer|received|credited|debited|available|balance|bal|avl|total|limit|minimum|amount)$/i;
 function titleCase(x: string): string {
   const up = x === x.toUpperCase() || x === x.toLowerCase();
   let out = up ? x.split(' ').map((w) => (w.length <= 2 && up && x !== x.toLowerCase() ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ') : x;
@@ -92,7 +92,16 @@ export function extractMerchant(text: string, credit: boolean): string {
   let m: RegExpMatchArray | null;
   if (credit && /payment[^.]{0,30}received[^.]{0,40}credit card|credit card[^.]{0,40}payment[^.]{0,20}received/i.test(t)) return 'Credit card payment';
   // UPI/P2M/123456789012/PAYEE NAME   or   UPI-123456789012-PAYEE  or  Info: UPI/CR/123/NAME
-  m = t.match(/\bUPI[\/-](?:P2[AM]|CR|DR|MOB)?[\/-]?\s*\d{6,}\s*[\/-]\s*([A-Za-z][A-Za-z0-9 .&'_-]{1,40})/i);
+  m = t.match(/\bUPI[\/-](?:P2[AM]|CR|DR|MOB)?[\/-]?\s*\d{6,}\s*[\/-]\s*([A-Za-z][A-Za-z0-9 .&'_]{1,40}?)(?=\s*[-\/]|\s*$|\s{2,}|\.\s)/i);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  // slash style: "by UPI/PRATHAM KUMAR/123456789012", "UPI/CR/NAME/bank"
+  m = t.match(/\bUPI\/(?:P2[AM]\/|CR\/|DR\/|MOB\/)?(?:\d{6,}\/)?([A-Za-z][A-Za-z .&']{1,40}?)\s*\/(?:\d{6,}|[A-Za-z]{2,10}\b|$)/i);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  // "UPI-123456789012-PRATHAM KUMAR-name@oksbi"
+  m = t.match(/\bUPI[-\/]\d{6,}[-\/]([A-Za-z][A-Za-z .&']{1,40}?)\s*[-\/]/i);
+  if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
+  // labelled person on credits: "Sender: NAME", "Remitter NAME", "Received from NAME", "Credited by NAME", "Payer: NAME"
+  m = t.match(/\b(?:sender|remitter|payer|received from|credited by|deposited by|from account of)\s*(?:name)?\s*:?\s*-?\s*([A-Za-z][A-Za-z .&']{1,40}?)(?=\s*(?:[.,;\/(]|\bon\b|\bvia\b|\bref\b|\bupi\b|\bfor\b|\bto\b|\bwith\b|\bdated?\b|$))/i);
   if (m) { const n = cleanName(m[1]); if (ok(n)) return titleCase(n); }
   // labelled field: "To Chandraprabha petroleum RRN 123" / "Merchant: X" / "Payee X"
   m = t.match(/(?:^|[\s.])(?:To|Merchant|Payee|Beneficiary|Paid to|Sent to)\s*:?\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40}?)\s+(?:RRN|UTR|Ref|UPI Ref|Txn|Transaction ID|Reference)\b/);
@@ -189,14 +198,14 @@ function genDesc(t: { kind: string; amount: number; merchant: string; date: stri
 
 /** Fix kind/merchant of items saved by older versions by re-reading their saved original text. */
 export function reparseSaved<T extends { kind: any; merchant: string; category: string; orig?: string; source?: string }>(t: T): { item: T; changed: boolean } {
-  if (t.source === 'manual') return { item: t, changed: false };
+  if (t.source === 'manual' || (t as any).renamed) return { item: t, changed: false };
   if (!t.orig || (t.source !== 'sms' && t.source !== 'email')) {
     return (t.category === 'Other' || t.category === 'Transport') && t.kind === 'expense' && guessCategory(t.merchant, 'expense') === 'Fuel' ? { item: { ...t, category: 'Fuel' }, changed: true } : { item: t, changed: false };
   }
   const p = parseBankSMS(t.orig);
   if (!p) return { item: t, changed: false };
   const old = t.merchant;
-  const noisy = /^bank (debit|credit)$/i.test(old) || /@|\d{6,}|\bvpa\b/i.test(old) || old.length > 38;
+  const noisy = /^bank (debit|credit)$/i.test(old) || /^(help|helpline|support|care|customer|sender|remitter|payer|info|alert|note|dear|upi|unknown)\b/i.test(old) || /@|\d{6,}|\bvpa\b/i.test(old) || old.length > 38;
   const kindChanged = p.kind !== t.kind;
   const merchChanged = noisy && p.merchant !== old && !/^bank (debit|credit)$/i.test(p.merchant);
   const fuel = (t.category === 'Other' || t.category === 'Transport') && guessCategory(old, p.kind) === 'Fuel';

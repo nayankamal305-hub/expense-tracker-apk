@@ -96,6 +96,12 @@ export function loadDB(): DB {
       localStorage.setItem('dedupe_v191', '1');
       localStorage.setItem(KEY, JSON.stringify(out));
     }
+    if (!localStorage.getItem('fix_names_v197')) {
+      out.txns = out.txns.map((t) => reparseSaved(t).item);
+      out.review = out.review.map((t) => reparseSaved(t).item);
+      localStorage.setItem('fix_names_v197', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
     if (!localStorage.getItem('seen_v195')) {
       out.txns = dedupeList(out.txns).items;
       out.seen = markSeen(out.seen, [...out.txns, ...out.review]);

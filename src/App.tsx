@@ -17,7 +17,7 @@ import {
   toDateStr as todayStrOf,
 } from './store';
 import { guessCategory, shortDesc } from './parse';
-import { payeeKey, isDup, ingestFields, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
+import { payeeKey, isDup, ingestFields, applyPayeeRename, undoRename, NameChange, applyPayeeCategory, undoCategoryChange, CatChange } from './dedupe';
 import { App as CapApp } from '@capacitor/app';
 import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
@@ -67,6 +67,17 @@ export default function App() {
       catTimer.current = setTimeout(() => setCatToast(null), 5000);
     }
   }
+  function renamePayee(srcId: string, oldName: string, newName: string) {
+    const before = dbRef.current;
+    const r = applyPayeeRename(before, srcId, oldName, newName);
+    if (!r.db.nameRules || r.db === before) return;
+    const prevRules = before.nameRules;
+    update((d) => applyPayeeRename(d, srcId, oldName, newName).db);
+    if (catTimer.current) clearTimeout(catTimer.current);
+    const changes: NameChange[] = r.changes;
+    setCatToast({ text: r.others > 0 ? `Renamed ${r.others} other transaction${r.others === 1 ? '' : 's'} to ${newName}. New ones too.` : `Saved. Future ones from "${oldName}" will be named ${newName}.`, revert: () => { update((d) => undoRename(d, changes, prevRules)); setCatToast(null); } });
+    catTimer.current = setTimeout(() => setCatToast(null), 7000);
+  }
   const [detail, setDetail] = useState<Txn | null>(null);
   const [waNames, setWaNames] = useState<string[]>([]);
   const dbRef = useRef(db);
@@ -75,7 +86,13 @@ export default function App() {
   // Daily auto-backup trigger: when the app opens and a day has passed since the last backup,
   // remind on the Backup screen (true background sync comes in the final build).
   useEffect(() => {
-    saveDB(db);
+    // save shortly after the last change (less CPU and battery), and always when the app goes to the background
+    const t = setTimeout(() => saveDB(db), 250);
+    const flush = () => saveDB(dbRef.current);
+    const vis = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('pagehide', flush);
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('pagehide', flush); };
   }, [db]);
 
   const update = (fn: (db: DB) => DB) => setDb((prev) => fn(prev));
@@ -254,6 +271,7 @@ export default function App() {
           editing={editing}
           onPublic={(n) => setWaNames(n)}
           onCat={changePayeeCat}
+          onRename={renamePayee}
           close={() => setShowAdd(false)}
         />
       )}
@@ -285,7 +303,7 @@ export default function App() {
 
 /* ---------- Add / edit transaction ---------- */
 
-function AddSheet({ db, update, prefill, editing, close, onPublic, onCat }: { onCat?: (id: string, merchant: string, kind: string, cat: string) => void; onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
+function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRename }: { onRename?: (id: string, oldName: string, newName: string) => void; onCat?: (id: string, merchant: string, kind: string, cat: string) => void; onPublic?: (names: string[]) => void; db: DB; update: (fn: (db: DB) => DB) => void; prefill?: Partial<Txn>; editing: Txn | null; close: () => void }) {
   const [kind, setKind] = useState<'expense' | 'income'>(editing?.kind || prefill?.kind || 'expense');
   const [amount, setAmount] = useState(editing ? String(editing.amount) : prefill?.amount ? String(prefill.amount) : '');
   const [merchant, setMerchant] = useState(editing?.merchant || prefill?.merchant || '');
@@ -354,6 +372,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat }: { on
       origFrom: editing?.origFrom,
       source: editing?.source || 'manual',
       createdAt: editing?.createdAt || Date.now(),
+      renamed: editing && merchant.trim() !== editing.merchant ? true : editing?.renamed,
     };
     update((d) => {
       let next = { ...d };
@@ -372,7 +391,8 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat }: { on
       return next;
     });
     if (splits.length > 0 && grp) pushTxn(db, txn);
-    if (editing && merchant.trim() && category !== editing.category) setTimeout(() => onCat?.(editing.id, merchant.trim(), kind, category), 60);
+    if (editing && merchant.trim() && merchant.trim() !== editing.merchant) setTimeout(() => onRename?.(editing.id, editing.merchant, merchant.trim().slice(0, 60)), 60);
+    if (editing && merchant.trim() && category !== editing.category) setTimeout(() => onCat?.(editing.id, merchant.trim(), kind, category), 160);
     close();
     const pubNames = splits.filter((s) => s.pub && !s.settled && s.share > 0).map((s) => s.name);
     if (pubNames.length) setTimeout(() => onPublic?.(pubNames), 250);

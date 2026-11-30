@@ -45,7 +45,7 @@ export interface Ctx {
 
 /* ---------- shared bits ---------- */
 
-export function Donut({ segments, total, centerLabel }: { segments: { label: string; value: number; color: string }[]; total: number; centerLabel: string }) {
+export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (label: string) => void; segments: { label: string; value: number; color: string }[]; total: number; centerLabel: string }) {
   const r = 70;
   const c = 2 * Math.PI * r;
   let offset = 0;
@@ -69,6 +69,8 @@ export function Donut({ segments, total, centerLabel }: { segments: { label: str
               strokeDasharray={`${dash} ${c - dash}`}
               strokeDashoffset={-offset}
               transform="rotate(-90 85 85)"
+              style={{ cursor: onPick ? 'pointer' : undefined, pointerEvents: 'stroke' }}
+              onClick={() => onPick?.(s.label)}
             />
           );
           offset += dash;
@@ -79,7 +81,7 @@ export function Donut({ segments, total, centerLabel }: { segments: { label: str
       </svg>
       <div style={{ flex: 1, minWidth: 0 }}>
         {segments.slice(0, 5).map((s) => (
-          <div key={s.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+          <div key={s.label} onClick={() => onPick?.(s.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '5px 0', cursor: onPick ? 'pointer' : undefined }}>
             <span style={{ color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: s.color, marginRight: 6 }} />
               {s.label}
@@ -122,6 +124,7 @@ export const TxnRow = memo(function TxnRow({ t, db, onEdit, onDelete }: { t: Txn
 export function HomeScreen({ ctx }: { ctx: Ctx }) {
   const { db } = ctx;
   const [query, setQuery] = useState('');
+  const [catView, setCatView] = useState<string | null>(null);
   const mk = monthKey(todayStr());
   const pmk = prevMonthKey(mk);
   const thisMonth = db.txns.filter((t) => monthKey(t.date) === mk);
@@ -156,7 +159,8 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <div className="sub">{periodLabel('month', todayStr())}</div>
 
       <div className="card hero">
-        <Donut segments={byCat} total={spent} centerLabel="Spent" />
+        <div className="stat-label" style={{ marginBottom: 6 }}>This month only · tap a slice for details</div>
+        <Donut segments={byCat} total={spent} centerLabel="Spent" onPick={setCatView} />
         <div className="stat-row">
           <div><div className="stat-label">Income</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(income)}</div></div>
           <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
@@ -175,6 +179,9 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
           <div><span className="stat-label">Month-end pace</span><b>{fmtINR(projected)}</b></div>
         </div>
       </div>
+
+      <Insights db={db} thisMonth={thisMonth} prevMonth={prevMonth} />
+      {catView && <CategorySheet db={db} label={catView} thisMonth={thisMonth} prevMonth={prevMonth} close={() => setCatView(null)} onEdit={(t) => { setCatView(null); ctx.openDetail(t); }} onDelete={ctx.deleteTxn} />}
 
       {db.review.length > 0 && (
         <button className="review-banner" onClick={ctx.openReview}>
@@ -717,7 +724,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.6 (build 19). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.7 (build 20). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>
@@ -739,6 +746,74 @@ function ProfileCard() {
       </div>
       {saved && <div className="sub" style={{ marginTop: 4 }}>Saved. You will see "Hi {firstName(name)}" on Home.</div>}
       <button className="btn-small" style={{ marginTop: 8 }} onClick={() => { if (confirm('Sign out? Your data stays on this phone. You will sign in again when you open the app.')) { signOutLocal(); location.reload(); } }}>Sign out</button>
+    </div>
+  );
+}
+
+/* ---------- Pie slice detail + insights ---------- */
+
+function CategorySheet({ db, label, thisMonth, prevMonth, close, onEdit, onDelete }: { db: DB; label: string; thisMonth: Txn[]; prevMonth: Txn[]; close: () => void; onEdit: (t: Txn) => void; onDelete: (id: string) => void }) {
+  const list = thisMonth.filter((t) => t.kind === 'expense' && t.category === label).sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  const total = list.reduce((a, t) => a + t.amount, 0);
+  const all = thisMonth.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
+  const prev = prevMonth.filter((t) => t.kind === 'expense' && t.category === label).reduce((a, t) => a + t.amount, 0);
+  const days = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+  const perDay = new Array(days).fill(0);
+  for (const t of list) { const d = parseInt(t.date.slice(8, 10), 10); if (d >= 1 && d <= days) perDay[d - 1] += t.amount; }
+  const maxDay = Math.max(1, ...perDay);
+  const byShop = new Map<string, { sum: number; n: number }>();
+  for (const t of list) { const k = t.merchant; const v = byShop.get(k) || { sum: 0, n: 0 }; v.sum += t.amount; v.n++; byShop.set(k, v); }
+  const shops = [...byShop.entries()].sort((a, b) => b[1].sum - a[1].sum).slice(0, 6);
+  const color = categoryColor(db, label);
+  return (
+    <div className="sheet-backdrop" onClick={close}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title"><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: 4, background: color, marginRight: 8 }} />{label}</div>
+        <div className="sub">This month · {list.length} transaction{list.length === 1 ? '' : 's'} · {all > 0 ? Math.round((total / all) * 100) : 0}% of all spending</div>
+        <div style={{ fontSize: 28, fontWeight: 800, margin: '6px 0' }}>{fmtINR(total)}</div>
+        {prev > 0 ? <div className="delta">{total >= prev ? '▲' : '▼'} {Math.abs(Math.round(((total - prev) / prev) * 100))}% vs last month ({fmtINR(prev)})</div> : <div className="sub">Nothing in this category last month.</div>}
+        <div className="card-title" style={{ marginTop: 12 }}>By day</div>
+        <svg width="100%" height="70" viewBox={`0 0 ${days * 10} 70`} preserveAspectRatio="none">
+          {perDay.map((v, i) => <rect key={i} x={i * 10 + 1} y={66 - (v / maxDay) * 62} width="8" height={Math.max(v > 0 ? 3 : 1, (v / maxDay) * 62)} rx="2" fill={v > 0 ? color : 'var(--ring)'} />)}
+        </svg>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }} className="sub"><span>1</span><span>{days}</span></div>
+        <div className="card-title" style={{ marginTop: 12 }}>Where the money went</div>
+        {shops.map(([name, v]) => (
+          <div key={name} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: 14 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name} <span className="sub">× {v.n}</span></span>
+            <b>{fmtINR(v.sum)}</b>
+          </div>
+        ))}
+        <div className="card-title" style={{ marginTop: 12 }}>All transactions</div>
+        {list.map((t) => <TxnRow key={t.id} t={t} db={db} onEdit={onEdit} onDelete={onDelete} />)}
+        <button className="btn-primary" style={{ marginTop: 12, width: '100%' }} onClick={close}>Close</button>
+      </div>
+    </div>
+  );
+}
+
+function Insights({ db, thisMonth, prevMonth }: { db: DB; thisMonth: Txn[]; prevMonth: Txn[] }) {
+  const ex = thisMonth.filter((t) => t.kind === 'expense');
+  if (ex.length < 3) return null;
+  const lines: string[] = [];
+  const shop = new Map<string, number>();
+  for (const t of ex) shop.set(t.merchant, (shop.get(t.merchant) || 0) + t.amount);
+  const top = [...shop.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (top) lines.push(`Most paid to: ${top[0]}, ${fmtINR(top[1])}`);
+  const big = [...ex].sort((a, b) => b.amount - a.amount)[0];
+  lines.push(`Biggest expense: ${fmtINR(big.amount)} to ${big.merchant} (${big.date.slice(8, 10)}/${big.date.slice(5, 7)})`);
+  const cat = (l: Txn[]) => { const m = new Map<string, number>(); for (const t of l) if (t.kind === 'expense') m.set(t.category, (m.get(t.category) || 0) + t.amount); return m; };
+  const a = cat(thisMonth), b = cat(prevMonth);
+  let best: [string, number] | null = null;
+  for (const [k, v] of a) { const pv = b.get(k) || 0; if (pv >= 500 && v > pv * 1.3 && (!best || v - pv > best[1])) best = [k, v - pv]; }
+  if (best) lines.push(`${best[0]} is up ${fmtINR(best[1])} vs last month`);
+  const wk = ex.filter((t) => { const d = new Date(t.date + 'T00:00:00').getDay(); return d === 0 || d === 6; }).reduce((s, t) => s + t.amount, 0);
+  const tot = ex.reduce((s, t) => s + t.amount, 0);
+  if (tot > 0) lines.push(`Weekends: ${Math.round((wk / tot) * 100)}% of spending`);
+  return (
+    <div className="card">
+      <div className="card-title">Insights this month</div>
+      {lines.map((l) => <div key={l} className="sub" style={{ padding: '3px 0', color: 'var(--text2)' }}>• {l}</div>)}
     </div>
   );
 }
