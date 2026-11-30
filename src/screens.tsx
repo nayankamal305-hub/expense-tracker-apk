@@ -707,7 +707,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.14 (build 27). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.15 (build 28). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically into Review; nothing enters your ledger until you confirm. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

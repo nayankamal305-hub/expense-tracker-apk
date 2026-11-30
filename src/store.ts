@@ -124,6 +124,16 @@ export function loadDB(): DB {
       const ap = <T extends { merchant: string; orig?: string; kind?: any; renamed?: boolean }>(t: T): T => { if (t.renamed) return t; const n = nameForItem(out.nameRules, t); return n && n !== t.merchant ? { ...t, merchant: n, renamed: true } : t; };
       out.txns = out.txns.map(ap); out.review = out.review.map(ap);
     }
+    if (!localStorage.getItem('review_auto_v1915')) {
+      // no confirm step any more: what waits in Review goes into the ledger (flagged duplicates are dropped)
+      const keep = out.review.filter((r: any) => !r.duplicate && !out.txns.some((t: any) => isDup(t, r)));
+      const moved = keep.map((r: any) => { const { duplicate, ...rest } = r; return { ...rest, createdAt: rest.createdAt || Date.now() }; });
+      out.txns = dedupeList([...moved, ...out.txns]).items;
+      out.seen = markSeen(out.seen, out.txns);
+      out.review = [];
+      localStorage.setItem('review_auto_v1915', '1');
+      localStorage.setItem(KEY, JSON.stringify(out));
+    }
     if (!localStorage.getItem('ignore_v1911')) {
       // email imports that are not completed debits/credits (promos, OTPs, statements, reminders, failed/pending) move to "Ignored": restorable, never deleted
       const ign: NonNullable<DB['ignored']> = [...(out.ignored || [])];

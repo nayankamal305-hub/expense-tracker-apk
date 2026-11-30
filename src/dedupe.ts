@@ -217,9 +217,10 @@ export function undoRename<D extends { txns: any[]; review: any[]; nameRules?: R
   const fix = (t: any) => { const c = by.get(t.id); return c ? { ...t, merchant: c.prev, renamed: c.prevRenamed } : t; };
   return { ...db, txns: db.txns.map(fix), review: db.review.map(fix), nameRules: rules };
 }
-export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[]; nameRules?: Record<string, string> }>(d: D, items: any[]): { review: any[]; seen: string[] } {
-  const f = freshItems(d, items).map((i) => { const n = nameForItem(d.nameRules, i); return n ? { ...i, merchant: n, renamed: true } : i; });
-  return { review: [...f, ...d.review], seen: markSeen(d.seen, f) };
+export function ingestFields<D extends { txns: any[]; review: any[]; seen?: string[]; nameRules?: Record<string, string> }>(d: D, items: any[]): { txns: any[]; seen: string[] } {
+  // new SMS / email payments go straight into the ledger (no confirm step); duplicates and non-bank mail are filtered before and here
+  const f = freshItems(d, items).map((i) => { const n = nameForItem(d.nameRules, i); const { duplicate, ...rest } = i; return { ...rest, createdAt: Date.now(), ...(n ? { merchant: n, renamed: true } : {}) }; });
+  return { txns: [...f, ...d.txns], seen: markSeen(d.seen, f) };
 }
 /** Restore = merge: by transaction id, then by payment identity. Never appends the same payment again. */
 export function mergeBackup<D extends { txns: any[]; review: any[]; seen?: string[]; gmailAccounts?: string[] }>(cur: D, back: D): D {
