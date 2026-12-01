@@ -3,7 +3,7 @@ import { Share } from '@capacitor/share';
 import { DB } from './types';
 import { allCategories, fmtINR, dayLabel } from './store';
 import { cloudSession } from './cloud';
-import { FamMine, FamData, FamTx, FamKind, famMine, createFamily, joinFamily, leaveFamily, deleteFamily, loadFamily, cachedFamily, addFamTx, removeFamTx, setShare, newInviteCode, setBudget, setMemberAdd, removeMember, flushOutbox, outboxSize, fromPaise, syncShared } from './familyApi';
+import { FamMine, FamData, FamTx, FamKind, famMine, createFamily, joinFamily, leaveFamily, deleteFamily, loadFamily, cachedFamily, addFamTx, removeFamTx, setShare, setShareFrom, includeEarlier, newInviteCode, setBudget, setMemberAdd, removeMember, flushOutbox, outboxSize, fromPaise, syncShared } from './familyApi';
 
 const money = (p: number) => fmtINR(fromPaise(p));
 const errText = (e: any) => (e?.message === 'SIGN_IN_NEEDED' ? 'Sign in with Google first (More, Google account).' : e?.status === 403 ? 'Not allowed. Ask the group admin.' : String(e?.message || e || 'Failed. Check internet.'));
@@ -67,7 +67,7 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [pending, setPending] = useState(0);
   const [amt, setAmt] = useState(''); const [shop, setShop] = useState(''); const [cat, setCat] = useState('Other'); const [note, setNote] = useState('');
   const [catF, setCatF] = useState(''); const [openTx, setOpenTx] = useState('');
-  const [bud, setBud] = useState(''); const [share, setShr] = useState(mine.share); const [code, setCode] = useState(mine.code); const [sure, setSure] = useState('');
+  const [bud, setBud] = useState(''); const [share, setShr] = useState(mine.share); const [sfDate, setSfDate] = useState(mine.shareFrom || ''); const [code, setCode] = useState(mine.code); const [sure, setSure] = useState('');
   const isFn = mine.kind === 'function';
   const cats = useMemo(() => allCategories(db).map((c) => c.name), [db]);
 
@@ -123,8 +123,27 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
       )}
       {!isFn && (
         <div className="card">
-          <label className="kv" style={{ alignItems: 'center' }}><span>Share my transactions to this group<div className="sub">{share ? 'ON: my expenses (also from bank SMS and email) show here with my name' : 'OFF: new expenses stay private. Already shared ones stay.'}</div></span>
-            <input type="checkbox" checked={share} onChange={async (e) => { setShr(e.target.checked); await setShare(mine.fid, e.target.checked); act(async () => { await syncShared(db); }); }} /></label>
+          <div className="card-title">Sharing</div>
+          <div className="sub">{share ? 'ON: my expenses (also from bank SMS and email) show here with my name.' : 'OFF: new expenses stay private. Already shared ones stay in the group.'}</div>
+          <div className="sub">{d?.info.shareFrom ? `Group start date: sharing counts only from ${dayLabel(d.info.shareFrom)}.` : 'No start date: sharing counts from the day each person turns it on.'} Old and imported rows are never shared.</div>
+          <button className="btn-small" style={{ marginTop: 6 }} disabled={busy} onClick={async () => { const on = !share; setShr(on); await setShare(mine.fid, on); act(async () => { await syncShared(db); }, on ? 'Sharing started' : 'Sharing stopped'); }}>{share ? 'Stop sharing' : 'Start sharing'}</button>
+          {share && d?.info.shareFrom && mine.since > Date.parse(d.info.shareFrom + 'T00:00:00') + 86400000 && (
+            <div style={{ marginTop: 8 }}>
+              <div className="sub">Your earlier expenses from {dayLabel(d.info.shareFrom)} up to the day you turned sharing on are still private.</div>
+              <button className="btn-small" disabled={busy} onClick={() => { if (confirm(`Share my expenses made from ${d.info.shareFrom} onward with this group? Imported rows are never shared.`)) act(async () => { await includeEarlier(mine.fid, d.info.shareFrom!); await syncShared(db); }, 'Earlier expenses shared'); }}>Also share mine from {dayLabel(d.info.shareFrom)}</button>
+            </div>
+          )}
+          {admin && d && (
+            <div style={{ marginTop: 10 }}>
+              <div className="stat-label">Admin: start date for everyone</div>
+              <input className="input" type="date" value={sfDate} onChange={(e) => setSfDate(e.target.value)} />
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <button className="btn-small" disabled={busy || !sfDate} onClick={() => act(async () => { await setShareFrom(d.info, sfDate); }, 'Start date saved')}>Save start date</button>
+                {d.info.shareFrom && <button className="btn-small" disabled={busy} onClick={() => act(async () => { await setShareFrom(d.info, ''); setSfDate(''); }, 'Start date removed')}>Remove date</button>}
+              </div>
+              <div className="sub">Each member's phone shares only expenses dated on or after this day. Members choose for themselves whether to include earlier ones.</div>
+            </div>
+          )}
         </div>
       )}
       {isFn && (

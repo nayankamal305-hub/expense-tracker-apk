@@ -8,8 +8,8 @@ import { shareable } from './shareRule';
    Local data stays on the phone; only expenses of a group the user joined are sent (family: automatic, switch per group). */
 
 export type FamKind = 'family' | 'function';
-export interface FamMine { fid: string; name: string; kind: FamKind; role: 'admin' | 'member'; code: string; share: boolean; since: number } // share = auto-share my transactions (family only)
-export interface FamInfo { id: string; name: string; kind: FamKind; admin: string; adminName: string; budgetPaise: number; code: string; created: number }
+export interface FamMine { fid: string; name: string; kind: FamKind; role: 'admin' | 'member'; code: string; share: boolean; since: number; shareFrom?: string } // share = auto-share my transactions (family only)
+export interface FamInfo { id: string; name: string; kind: FamKind; admin: string; adminName: string; budgetPaise: number; code: string; created: number; shareFrom?: string }
 export interface FamMember { id: string; role: 'admin' | 'member'; name: string; canAdd: boolean }
 export interface FamTx { id: string; by: string; byName: string; amountPaise: number; kind: 'expense' | 'income'; merchant: string; category: string; date: string; time?: string; note?: string; at: number; split?: { total: number; mine: number; shares: { name: string; share: number; settled: boolean }[] } }
 export interface FamData { info: FamInfo; members: FamMember[]; tx: FamTx[]; fetched: number; from: string }
@@ -93,13 +93,24 @@ export async function setShare(fid: string, on: boolean) {
 export async function newInviteCode(f: FamInfo): Promise<string> {
   const code = newFamCode();
   await fsSet(`famcodes/${code}`, { fid: f.id, name: f.name, kind: f.kind });
-  await fsSet(`families/${f.id}`, { name: f.name, kind: f.kind, admin: f.admin, adminName: f.adminName, budgetPaise: f.budgetPaise, code, created: f.created });
+  await fsSet(`families/${f.id}`, { name: f.name, kind: f.kind, admin: f.admin, adminName: f.adminName, budgetPaise: f.budgetPaise, code, created: f.created, ...(f.shareFrom ? { shareFrom: f.shareFrom } : {}) });
   await fsDel(`famcodes/${f.code}`);
   await saveMine((await famMine()).map((x) => (x.fid === f.id ? { ...x, code } : x)));
   return code;
 }
 export async function setBudget(f: FamInfo, budgetRupees: number) {
-  await fsSet(`families/${f.id}`, { name: f.name, kind: f.kind, admin: f.admin, adminName: f.adminName, budgetPaise: toPaise(budgetRupees), code: f.code, created: f.created });
+  await fsSet(`families/${f.id}`, { name: f.name, kind: f.kind, admin: f.admin, adminName: f.adminName, budgetPaise: toPaise(budgetRupees), code: f.code, created: f.created, ...(f.shareFrom ? { shareFrom: f.shareFrom } : {}) });
+}
+/** Admin only: everybody's transactions go to the group only from this date on ('' = from the day each person turns sharing on). */
+export async function setShareFrom(f: FamInfo, date: string) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '';
+  await fsSet(`families/${f.id}`, { name: f.name, kind: f.kind, admin: f.admin, adminName: f.adminName, budgetPaise: f.budgetPaise, code: f.code, created: f.created, ...(d ? { shareFrom: d } : {}) });
+  await saveMine((await famMine()).map((x) => (x.fid === f.id ? { ...x, shareFrom: d || undefined } : x)));
+}
+/** A member's own choice: also share my earlier expenses, back to the group's start date (imported rows are still never shared). */
+export async function includeEarlier(fid: string, shareFrom: string) {
+  const t0 = Date.parse(shareFrom + 'T00:00:00');
+  await saveMine((await famMine()).map((x) => (x.fid === fid ? { ...x, share: true, since: isNaN(t0) ? x.since : Math.min(x.since, t0) } : x)));
 }
 export async function setMemberAdd(fid: string, m: FamMember, canAdd: boolean) { await fsSet(`families/${fid}/members/${m.id}`, { role: m.role, name: m.name, canAdd, code: '' }); }
 export async function removeMember(fid: string, id: string) { await fsDel(`families/${fid}/members/${id}`); }
@@ -117,6 +128,7 @@ export const sortFeed = (l: FamTx[]) => [...l].sort((a, b) => (b.date + (b.time 
 export async function loadFamily(fid: string, all = false): Promise<FamData> {
   const from = all ? '0000-00-00' : monthStart();
   const [info, members, tx] = await Promise.all([fsGet(`families/${fid}`), fsList(`families/${fid}/members`), queryTx(fid, from)]);
+  { const sf = (info as any)?.shareFrom as string | undefined; const ml = await famMine(); if (ml.some((x) => x.fid === fid && x.shareFrom !== sf)) await saveMine(ml.map((x) => (x.fid === fid ? { ...x, shareFrom: sf } : x))); }
   const d: FamData = { info: info as FamInfo, members: members as FamMember[], tx: sortFeed(tx), fetched: Date.now(), from };
   const cache = await rd<Record<string, FamData>>(K_CACHE, {}); cache[fid] = d; await wr(K_CACHE, cache);
   return d;
@@ -155,17 +167,24 @@ export async function removeFamTx(fid: string, id: string) { await enqueue([{ pa
 /* ---------- automatic share of my own transactions to my Family groups ---------- */
 const sig = (t: Txn) => `${t.amount}|${t.merchant}|${t.category}|${t.date}|${t.time || ''}|${t.kind}|${t.note || ''}|${(t.splits || []).map((x) => x.name + x.share + x.settled).join(',')}`;
 /** Compares the phone ledger with what was already sent and queues the changes. Cheap: runs after each change, sends only the difference. */
+let lastInfoCheck = 0;
 export async function syncShared(db: DB): Promise<number> {
-  const mine = (await famMine()).filter((m) => m.kind === 'family');
+  let mine = (await famMine()).filter((m) => m.kind === 'family');
   if (!mine.length) return 0;
   let s; try { s = await cloudSession(false); } catch { return 0; }
+  if (Date.now() - lastInfoCheck > 10 * 60000) { // pick up a start date the admin changed
+    lastInfoCheck = Date.now();
+    let changed = false; const all = await famMine();
+    for (const f of mine) { try { const i: any = await fsGet(`families/${f.fid}`); const sf = i?.shareFrom || undefined; if (sf !== f.shareFrom) { const x = all.find((y) => y.fid === f.fid); if (x) { x.shareFrom = sf; changed = true; } } } catch { /* offline: keep the saved date */ } }
+    if (changed) { await saveMine(all); mine = all.filter((m) => m.kind === 'family'); }
+  }
   const sent = await rd<Record<string, Record<string, string>>>(K_SENT, {});
   const ops: Op[] = []; const name = (s.name || s.email.split('@')[0]).split(' ')[0];
   for (const f of mine) {
     const rec = (sent[f.fid] = sent[f.fid] || {});
     const exists = new Set(db.txns.map((t) => t.id));
     if (f.share) for (const t of db.txns) {
-      if (!shareable(t, f.since)) continue;
+      if (!shareable(t, f.since, f.shareFrom)) continue;
       const h = sig(t); if (rec[t.id] === h) continue;
       ops.push({ path: `families/${f.fid}/tx/${t.id}`, data: { by: s.uid, byName: name, amountPaise: toPaise(t.amount), kind: 'expense', merchant: t.merchant.slice(0, 60), category: t.category, date: t.date, time: t.time || timeOf(t.createdAt), note: (t.note || '').slice(0, 120), at: t.createdAt, ...(t.splits?.length ? { split: { total: toPaise(t.amount), mine: toPaise(Math.max(0, t.amount - t.splits.reduce((a, x) => a + x.share, 0))), shares: t.splits.map((x) => ({ name: x.name.slice(0, 40), share: toPaise(x.share), settled: !!x.settled })) } } : {}) } });
       rec[t.id] = h;

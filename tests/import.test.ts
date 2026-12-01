@@ -108,4 +108,14 @@ import { rederiveNames } from '../src/repairLogic';
     const disk = toPaiseDB(d); const back = fromPaiseDB(JSON.parse(JSON.stringify(disk)));
     console.log((disk.totalBudget.monthlyLimit === 2500050 && disk.totalBudget.months['2026-12'] === 3000000 && back.totalBudget.monthlyLimit === 25000.5 && back.totalBudget.months['2026-12'] === 30000 && !toPaiseDB(emptyDB()).totalBudget ? 'PASS' : 'FAIL') + ' total budget: saved as paise, read back as rupees');
   })();
+  (() => {
+    const base: any = { id: 'x', kind: 'expense', amount: 10, merchant: 'M', category: 'Other', source: 'sms' };
+    const since = Date.parse('2026-11-01T00:00:00');
+    const a = { ...base, date: '2026-11-10', createdAt: Date.parse('2026-11-10T10:00:00') };
+    const b = { ...base, date: '2026-11-03', createdAt: Date.parse('2026-11-03T10:00:00') };
+    const c = { ...base, date: '2026-11-20', source: 'import', createdAt: Date.parse('2026-11-20T10:00:00') };
+    const e = { ...base, date: '2026-10-20', createdAt: Date.parse('2026-10-20T10:00:00') };
+    const ok = shareable(a, since, '2026-11-05') && !shareable(b, since, '2026-11-05') && shareable(b, since, undefined) && !shareable(c, since, '2026-11-05') && !shareable(e, since, '2026-10-01') && shareable(e, Date.parse('2026-10-01T00:00:00'), '2026-10-01');
+    console.log((ok ? 'PASS' : 'FAIL') + ' share rule: start date, imports never, earlier rows only after the member opts in');
+  })();
 }
