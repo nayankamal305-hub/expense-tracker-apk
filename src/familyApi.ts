@@ -2,6 +2,7 @@ import { Preferences } from '@capacitor/preferences';
 import { DB, Txn } from './types';
 import { cloudSession, fsSet, fsGet, fsDel, fsList, jfetch, enc, decDoc, FS } from './cloud';
 import { uid, timeOf } from './store';
+import { shareable } from './shareRule';
 
 /* Family and function groups on the free Firebase Spark plan. Everything money-related is stored as integer paise.
    Local data stays on the phone; only expenses of a group the user joined are sent (family: automatic, switch per group). */
@@ -164,7 +165,7 @@ export async function syncShared(db: DB): Promise<number> {
     const rec = (sent[f.fid] = sent[f.fid] || {});
     const exists = new Set(db.txns.map((t) => t.id));
     if (f.share) for (const t of db.txns) {
-      if (t.kind !== 'expense' || t.createdAt < f.since) continue;
+      if (!shareable(t, f.since)) continue;
       const h = sig(t); if (rec[t.id] === h) continue;
       ops.push({ path: `families/${f.fid}/tx/${t.id}`, data: { by: s.uid, byName: name, amountPaise: toPaise(t.amount), kind: 'expense', merchant: t.merchant.slice(0, 60), category: t.category, date: t.date, time: t.time || timeOf(t.createdAt), note: (t.note || '').slice(0, 120), at: t.createdAt, ...(t.splits?.length ? { split: { total: toPaise(t.amount), mine: toPaise(Math.max(0, t.amount - t.splits.reduce((a, x) => a + x.share, 0))), shares: t.splits.map((x) => ({ name: x.name.slice(0, 40), share: toPaise(x.share), settled: !!x.settled })) } } : {}) } });
       rec[t.id] = h;

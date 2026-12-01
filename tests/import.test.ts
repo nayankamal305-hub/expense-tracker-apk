@@ -1,3 +1,4 @@
+import { shareable } from '../src/shareRule';
 import { readTableFile, planTable, isTableLayout, applyTablePlan, undoTablePlan, parseTableDate } from '../src/tableImport';
 import * as XLSXT from 'xlsx';
 import { emptyDB } from '../src/store';
@@ -53,4 +54,25 @@ import { rederiveNames } from '../src/repairLogic';
   const big: any[] = Array.from({ length: 4000 }, (_, i) => mk('b' + i, `20${16 + (i % 11)}-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`, i % 9 ? 'expense' : 'income', 100 + i));
   const t0 = Date.now(); for (let k = 0; k < 20; k++) buildBuckets(big, 'month', '2016-01-01', '2026-12-31'); const ms = (Date.now() - t0) / 20;
   console.log((ms < 20 ? 'PASS' : 'FAIL') + ' charts: 4000 rows grouped in ' + ms.toFixed(1) + ' ms per pass');
+  (async () => {
+
+    const since = Date.parse('2026-06-01T10:00:00');
+    const base: any = { id: 'x', kind: 'expense', amount: 10, merchant: 'M', category: 'Other', date: '2026-06-01' };
+    const oldImp = { ...base, source: 'import', createdAt: Date.parse('2016-03-04T12:00:00') };
+    const futureImp = { ...base, source: 'import', date: '2026-12-01', createdAt: Date.parse('2026-12-01T12:00:00') };
+    const nowImp = { ...base, source: 'import', createdAt: Date.now() };
+    const offPeriod = { ...base, source: 'sms', createdAt: Date.parse('2026-05-20T09:00:00') };
+    const onPeriod = { ...base, source: 'sms', createdAt: Date.parse('2026-06-02T09:00:00') };
+    const inc = { ...onPeriod, kind: 'income' };
+    const ok = !shareable(oldImp, since) && !shareable(futureImp, since) && !shareable(nowImp, since) && !shareable(offPeriod, since) && shareable(onPeriod, since) && !shareable(inc, since);
+    console.log((ok ? 'PASS' : 'FAIL') + ' share rule: imported history (old, future-dated, created today) and OFF-period rows never go to Family; new ON-period expense does');
+    // end to end on the importer: every planned row is source import, so none is shareable
+    const csv = 'Date,Purpose,Income,Expense,Category\n18-01-2026,Asha Store,,2045,Clothing\n01-12-2026,Future Shop,,50,Food\n17-01-2016,Old Shop,,70,Rice\n';
+    const bk9 = await readTableFile({ name: 'p.csv', arrayBuffer: async () => new ArrayBuffer(0), text: async () => csv });
+    const pl9 = planTable(bk9 as any, emptyDB()); const d9 = applyTablePlan(emptyDB() as any, pl9);
+    const anyShared = d9.txns.filter((t: any) => shareable(t, 0)).length;
+    console.log((d9.txns.length > 0 && anyShared === 0 ? 'PASS' : 'FAIL') + ' share rule: ' + d9.txns.length + ' imported rows, ' + anyShared + ' shareable even with since=0');
+    const und = undoTablePlan(d9 as any, pl9 as any);
+    console.log((und.txns.length === 0 ? 'PASS' : 'FAIL') + ' import undo leaves no rows to share');
+  })();
 }
