@@ -57,10 +57,12 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
   {
     try {
       const last = (await Preferences.get({ key: LAST_SCAN })).value;
-      const all = fullScan || !last || !localStorage.getItem('rescan_v1919'); // one full re-read after the filter update
-      localStorage.setItem('rescan_v1919', '1');
-      const minDate = all ? 0 : Math.max(0, Number(last) - 3600000);
-      const r = await SmsInbox.getMessages({ minDate, limit: all ? 20000 : 400 });
+      const all = fullScan || !last || !localStorage.getItem('rescan_v1965'); // one full re-read after the SBI UPI / missed-SMS fix
+      localStorage.setItem('rescan_v1919', '1'); localStorage.setItem('rescan_v1965', '1');
+      // Look back as long as the app was away (up to 7 days): SMS received while the app was closed must not be missed. Repeats are dropped by the seen/dup checks below.
+      const back = Math.min(Math.max(3600000, Date.now() - Number(last || 0)), 7 * 86400000);
+      const minDate = all ? 0 : Math.max(0, Number(last) - back);
+      const r = await SmsInbox.getMessages({ minDate, limit: all ? 20000 : back > 86400000 ? 5000 : 400 });
       for (const m of r.messages || []) { msgs.push({ source: 'sms', sender: m.sender || '', body: m.body || '', ts: m.ts }); diag.inbox++; }
       await Preferences.set({ key: LAST_SCAN, value: String(Date.now()) });
     } catch (e: any) { if (!/NO_PERMISSION/.test(String(e?.message || e))) error = String(e?.message || e); }
@@ -90,7 +92,7 @@ export async function autoSync(db: DB, fullScan = false): Promise<SyncResult> {
     if (!p) continue;
     diag.parsed++;
     if (isEmail) p.date = receivedDate(p.date, m.ts || Date.now(), text);
-    else if (!/\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}/.test(text)) {
+    else if (!/(\d{1,2}[-\/](\d{1,2}|[A-Za-z]{3})[-\/]\d{2,4}|\d{1,2}(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\d{2,4})/i.test(text)) {
       const d = new Date(m.ts || Date.now());
       p.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }

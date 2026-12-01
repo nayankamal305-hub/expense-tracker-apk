@@ -1,5 +1,5 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
-import { isOwnLoose, senderName, parseBankSMS, detectKind, notTxnReason, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
+import { isOwnLoose, senderName, parseBankSMS, detectKind, notTxnReason, looksLikeBankSMS, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
 import { balances, GroupData, enc, dec } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
@@ -28,6 +28,16 @@ t('sms credit amount is not the balance', !!s2 && s2.amount === 5000 && s2.kind 
 t('otp message is filtered', !!notTxnReason('123456 is your OTP for transaction of Rs.500.00 at AMAZON. Do not share.'));
 t('otp for upi txn is filtered', !!notTxnReason('OTP for UPI txn of Rs 250 to Swiggy is 884213. Valid 10 mins'));
 t('scheduled debit is filtered', !!notTxnReason('Your a/c XX1234 will be debited Rs 500 on 05-12 for NACH mandate.'));
+// SBI UPI "Dear UPI user" layout: amount after "debited by", date ddMonYY with no separators, payee after "trf to" (synthetic numbers)
+const u1 = 'Dear UPI user A/C X1234 debited by 55.00 on date 03Oct26 trf to METRO Refno 123000111222 If not u? call-1800000000 for other services-18001234-SBI';
+const u1p = parseBankSMS(u1);
+t('sbi upi debit parsed', !!u1p && u1p.kind === 'expense' && u1p.amount === 55, JSON.stringify(u1p));
+eq('sbi upi debit payee and date', [u1p?.merchant, u1p?.date], ['Metro', '2026-10-03']);
+t('sbi upi debit passes the inbox gates', looksLikeBankSMS(u1, 'JK-SBIUPI-S') && !notTxnReason(u1));
+const u2 = 'Dear UPI user A/C X1234 credited by 500.00 on date 04Oct26 trf from RAMESH KUMAR Refno 123000111333 If not u? call-1800000000 for other services-18001234-SBI';
+const u2p = parseBankSMS(u2);
+t('sbi upi credit parsed', !!u2p && u2p.kind === 'income' && u2p.amount === 500, JSON.stringify(u2p));
+eq('sbi upi credit payer and date', [u2p?.merchant, u2p?.date], ['Ramesh Kumar', '2026-10-04']);
 t('completed debit passes the filter', notTxnReason('Rs.1,250.50 debited from A/c XX1234 on 12-11-26 to VPA zomato@icici. UPI Ref 123456789012.') === null);
 eq('detectKind debit', detectKind('Rs 10 debited from your account'), 'expense');
 eq('detectKind credit', detectKind('Rs 10 credited to your account'), 'income');

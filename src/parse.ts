@@ -40,9 +40,10 @@ export function parseBankSMS(body: string): ParsedTxn | null {
   const rrnName = nameBeforeRrn(body);
   const merchant = (rrnName || extractMerchant(text, isCredit) || '').replace(/\s+of\s+(?:rs|inr)\b.*$/i, '') || (isCredit ? creditLabel(text, body) : 'Bank debit');
 
-  // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026
+  // Date: 29-Nov-26 / 29/11/2026 / 29 Nov 2026 / 29Nov26 (SBI UPI writes it with no separators)
   let date = todayStr();
-  const dm = text.match(/(\d{1,2})[-\/](\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-\/](\d{2,4})/i);
+  const dm = text.match(/(\d{1,2})[-\/](\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-\/](\d{2,4})/i)
+    || text.match(/\b(\d{1,2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(\d{2,4})\b/i);
   if (dm) {
     const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
     const day = Number(dm[1]);
