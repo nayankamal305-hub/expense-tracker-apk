@@ -3,7 +3,8 @@ import { Share } from '@capacitor/share';
 import { DB } from './types';
 import { allCategories, fmtINR, dayLabel } from './store';
 import { cloudSession } from './cloud';
-import { FamMine, FamData, FamTx, FamKind, famMine, createFamily, joinFamily, leaveFamily, deleteFamily, loadFamily, cachedFamily, addFamTx, removeFamTx, setShare, setShareFrom, includeEarlier, newInviteCode, setBudget, setMemberAdd, removeMember, flushOutbox, outboxSize, fromPaise, syncShared } from './familyApi';
+import { FamMine, FamData, FamTx, FamKind, famMine, createFamily, joinFamily, leaveFamily, deleteFamily, loadFamily, cachedFamily, addFamTx, removeFamTx, setShare, setShareFrom, includeEarlier, newInviteCode, shareFamilyInvite, revokeFamilyInvite, setBudget, setMemberAdd, removeMember, flushOutbox, outboxSize, fromPaise, syncShared } from './familyApi';
+import { inviteMessage, clipboardInvite, parseInvite } from './invite';
 
 const money = (p: number) => fmtINR(fromPaise(p));
 const errText = (e: any) => (e?.message === 'SIGN_IN_NEEDED' ? 'Sign in with Google first (More, Google account).' : e?.status === 403 ? 'Not allowed. Ask the group admin.' : String(e?.message || e || 'Failed. Check internet.'));
@@ -13,9 +14,10 @@ export function FamilyScreen({ db, back }: { db: DB; back: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [mode, setMode] = useState<'' | 'create' | 'join'>('');
   const [name, setName] = useState(''); const [kind, setKind] = useState<FamKind>('family'); const [bud, setBud] = useState(''); const [code, setCode] = useState('');
-  const [agree, setAgree] = useState(false); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
+  const [agree, setAgree] = useState(false); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [picked, setPicked] = useState(false);
   const reload = () => famMine().then(setList);
   useEffect(() => { reload(); }, []);
+  useEffect(() => { if (mode === 'join') clipboardInvite().then((t) => { if (t) { setCode(t); setPicked(true); } }); }, [mode]);
   const run = async (fn: () => Promise<any>) => { setBusy(true); setMsg(''); try { await fn(); await reload(); } catch (e) { setMsg(errText(e)); } setBusy(false); };
 
   const cur = list.find((f) => f.fid === open);
@@ -50,10 +52,11 @@ export function FamilyScreen({ db, back }: { db: DB; back: () => void }) {
       )}
       {mode === 'join' && (
         <div className="card">
-          <input className="input" placeholder="Invite code (6 letters/numbers)" autoCapitalize="characters" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          {picked && <div className="sub">✅ Invite picked up from your copied message. No code to type.</div>}
+          <input className="input" placeholder="Paste the invite message, or the 6-letter code" autoCapitalize="characters" value={code} onChange={(e) => { const v = e.target.value; const t = parseInvite(v); if (t) { setCode(t); setPicked(true); } else { setCode(v.toUpperCase()); setPicked(false); } }} />
           <label className="sub" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
             <span>I understand: in a Family group, my expenses (including those read from bank SMS and email) are shown to every member with my name. I can switch sharing off in the group any time; in a Function group only expenses I add there are shown.</span></label>
-          <button className="btn-primary" disabled={busy || !agree || code.trim().length < 6} onClick={() => run(async () => { const m = await joinFamily(code); setCode(''); setAgree(false); setMode(''); setOpen(m.fid); })}>{busy ? 'Joining…' : 'Join'}</button>
+          <button className="btn-primary" disabled={busy || !agree || code.trim().length < 6} onClick={() => run(async () => { const m = await joinFamily(code); setCode(''); setAgree(false); setPicked(false); setMode(''); setOpen(m.fid); })}>{busy ? 'Joining…' : 'Join'}</button>
         </div>
       )}
       {msg && <div className="notice">{msg}</div>}
@@ -196,9 +199,25 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
         ))}
       </div>
       <div className="card">
-        <div className="card-title">Invite code</div>
+        <div className="card-title">Invite</div>
+        {admin && d && (
+          <>
+            <div className="sub">Easiest: send the invite on WhatsApp. The app picks it up on their phone, no code to type.</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>
+              <button className="btn-small" disabled={busy} onClick={() => act(async () => {
+                const token = await shareFamilyInvite(d.info);
+                const text = inviteMessage('family', d.info.name || mine.name, token);
+                try { await Share.share({ title: `Invite to ${d.info.name || mine.name}`, text }); }
+                catch { try { await navigator.clipboard.writeText(text); setMsg('Invite copied. Paste it in WhatsApp.'); } catch { /* cancelled */ } }
+              })}>📤 Invite by WhatsApp</button>
+              {!!d.info.inviteToken && <button className="btn-small" disabled={busy} onClick={() => { if (sure === 'inv') act(async () => { await revokeFamilyInvite(d.info); setSure(''); }, 'WhatsApp invite stopped. The code below still works.'); else setSure('inv'); }}>{sure === 'inv' ? 'Tap again: stop the WhatsApp invite' : 'Stop the WhatsApp invite'}</button>}
+            </div>
+            <div className="sub">Any phone that has the invite message can join. You can stop the invite here and remove a member below any time.</div>
+          </>
+        )}
+        <div className="stat-label" style={{ marginTop: 6 }}>Invite code (old way)</div>
         <div className="stat-val" style={{ letterSpacing: 4 }}>{code}</div>
-        <div className="sub">Share this with family. They open More, then Family & function groups, then Join.</div>
+        <div className="sub">They open More, then Family & function budget, then Join.</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
           <button className="btn-small" onClick={async () => { try { await Share.share({ text: `Join "${d?.info.name || mine.name}" in my Expense Tracker app. Invite code: ${code}` }); } catch { /* cancelled */ } }}>Share code</button>
           {admin && <button className="btn-small" onClick={() => { if (sure === 'code') act(async () => { setCode(await newInviteCode(d!.info)); setSure(''); }, 'New code made. The old code no longer works.'); else setSure('code'); }}>{sure === 'code' ? 'Tap again: make new code' : 'New code'}</button>}

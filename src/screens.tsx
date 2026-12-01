@@ -696,12 +696,12 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'deposits' },
     { label: '🗓️ Daily trackers', sub: db.trackers.length ? `${db.trackers.length} tracker${db.trackers.length > 1 ? 's' : ''} · tiffin, milk, paper…` : 'Tiffin, milk, newspaper: reminders + monthly count', screen: 'trackers' },
     { label: '🧾 Bill split: friends & who owes you', sub: 'Friends you split bills with, and who owes you', screen: 'friends' },
-    { label: '🧾 Bill split: groups', sub: 'Trip or flat groups: join with a 4-digit code, see who owes whom', screen: 'shared' },
+    { label: '🧾 Bill split: groups', sub: 'Trip or flat groups: invite on WhatsApp, see who owes whom', screen: 'shared' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
     { label: '🧾 Receipts', sub: 'All receipt photos: search, filter, zoom, share', screen: 'receipts' },
-    { label: '🏠 Family & function budget (shared)', sub: 'One shared home or function budget with family, with an invite code', screen: 'family' },
+    { label: '🏠 Family & function budget (shared)', sub: 'One shared home or function budget with family, invited on WhatsApp', screen: 'family' },
     { label: '🛠️ Repair names & transfers', sub: 'Fix wrong income names and move own-account transfers out of income/spending: preview first', screen: 'repair' },
     { label: '🤝 Ledger & interest', sub: 'Money lent or borrowed: monthly interest, payments, settle', screen: 'ledger' },
     { label: '🔁 AutoPay', sub: 'Auto-debits found in SMS, email and imports: how many, and when the next debit is due', screen: 'autopay' },
@@ -766,7 +766,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       {!q.trim() && <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.62 (build 75). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.63 (build 76). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>}
     </div>

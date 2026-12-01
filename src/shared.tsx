@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { curSym } from './currency';
-import { DB } from './types';
+import { DB, SplitGroup } from './types';
 import { fmtINR, dayLabel, timeOf } from './store';
-import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, feedKey, Joined, GroupData, GPay, GSplit } from './cloud';
+import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, feedKey, shareGroupInvite, revokeGroupInvite, Joined, GroupData, GPay, GSplit } from './cloud';
+import { Share } from '@capacitor/share';
+import { inviteMessage, clipboardInvite, parseInvite } from './invite';
 
 type Ctx = { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void };
 
@@ -87,9 +89,28 @@ export function SharedScreen({ ctx }: { ctx: Ctx }) {
   const [joined, setJoined] = useState<Joined[]>([]);
   const [open, setOpen] = useState<{ gid: string; me: string; code?: string } | null>(null);
   const [join, setJoin] = useState(false);
-  const [ph, setPh] = useState(''); const [code, setCode] = useState('');
-  const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const [ph, setPh] = useState(''); const [code, setCode] = useState(''); const [tok, setTok] = useState('');
+  const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [sure, setSure] = useState('');
   useEffect(() => { joinedGroups().then(setJoined); }, []);
+  useEffect(() => { if (join) clipboardInvite().then((t) => { if (t) setTok(t); }); }, [join]);
+  const sendInvite = async (g: SplitGroup) => {
+    setBusy(true); setMsg('');
+    try {
+      const token = await shareGroupInvite(g);
+      ctx.update((d) => ({ ...d, groups: d.groups.map((x) => (x.id === g.id ? { ...x, cloud: { ...x.cloud!, inviteToken: token } } : x)) }));
+      const text = inviteMessage('group', g.name, token);
+      try { await Share.share({ title: `Invite to ${g.name}`, text }); setMsg('Invite ready to send. Only people whose number you saved can join with it.'); }
+      catch { try { await navigator.clipboard.writeText(text); setMsg('Invite copied. Paste it in WhatsApp. Only people whose number you saved can join with it.'); } catch { setMsg('Invite made, but sharing failed on this phone.'); } }
+    } catch (e: any) { setMsg(`Could not make the invite: ${String(e?.message || e).slice(0, 140)}`); }
+    setBusy(false);
+  };
+  const revokeInvite = async (g: SplitGroup) => {
+    if (sure !== g.id) { setSure(g.id); return; }
+    setSure(''); setBusy(true); setMsg('');
+    try { await revokeGroupInvite(g); ctx.update((d) => ({ ...d, groups: d.groups.map((x) => (x.id === g.id ? { ...x, cloud: { ...x.cloud!, inviteToken: '' } } : x)) })); setMsg('Invite stopped. The old 4-digit code still works.'); }
+    catch (e: any) { setMsg(`Could not stop the invite: ${String(e?.message || e).slice(0, 140)}`); }
+    setBusy(false);
+  };
   if (open) return <GroupView gid={open.gid} me={open.me} code={open.code} onBack={() => setOpen(null)} />;
   const owned = db.groups.filter((g) => g.cloud);
   const unshared = db.groups.filter((g) => !g.cloud);
@@ -97,10 +118,16 @@ export function SharedScreen({ ctx }: { ctx: Ctx }) {
     <div className="screen">
       <button className="back-btn" onClick={ctx.back}>‹ Back</button>
       <div className="greet">Shared groups</div>
-      <div className="card"><div className="sub">Everyone in a shared group sees the same expenses, who owes whom, and the history. Friends join once with the group's 4-digit code and their own phone number.</div></div>
+      <div className="card"><div className="sub">Everyone in a shared group sees the same expenses, who owes whom, and the history. Invite friends on WhatsApp: the app picks up the invite on their phone, no code to type. The old 4-digit code still works too.</div></div>
       {owned.map((g) => (
-        <button key={g.id} className="menu-item" onClick={() => setOpen({ gid: g.cloud!.gid, me: 'owner', code: g.cloud!.code })}>
-          <div><b>👥 {g.name}</b><div className="sub">Your group · code {g.cloud!.code} · {g.members.length + 1} people</div></div></button>
+        <div key={g.id}>
+          <button className="menu-item" onClick={() => setOpen({ gid: g.cloud!.gid, me: 'owner', code: g.cloud!.code })}>
+            <div><b>👥 {g.name}</b><div className="sub">Your group · code {g.cloud!.code} · {g.members.length + 1} people</div></div></button>
+          <div style={{ display: 'flex', gap: 6, margin: '-4px 0 8px' }}>
+            <button className="btn-small" disabled={busy} onClick={() => sendInvite(g)}>📤 Invite by WhatsApp</button>
+            {g.cloud!.inviteToken ? <button className="btn-small" disabled={busy} onClick={() => revokeInvite(g)}>{sure === g.id ? 'Tap again: stop the invite' : 'Stop the invite'}</button> : null}
+          </div>
+        </div>
       ))}
       {joined.map((j) => (
         <button key={j.gid} className="menu-item" onClick={() => setOpen({ gid: j.gid, me: j.phone })}>
@@ -123,12 +150,16 @@ export function SharedScreen({ ctx }: { ctx: Ctx }) {
       <button className="btn-primary" onClick={() => setJoin(!join)}>🔑 Join a group</button>
       {join && (
         <div className="card">
-          <div className="sub">Use the number the group owner has saved for you.</div>
+          <div className="sub">Copy the invite message you got on WhatsApp, then come here: the app fills the invite by itself. Use the number the group owner has saved for you.</div>
           <input className="input" placeholder="Your mobile number" inputMode="numeric" value={ph} onChange={(e) => setPh(e.target.value)} />
-          <input className="input" placeholder="4-digit code" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
-          <button className="btn-primary" disabled={busy} onClick={async () => {
+          {tok ? (
+            <div className="kv" style={{ alignItems: 'center' }}><span>✅ Invite picked up from your copied message</span><button className="btn-small" onClick={() => setTok('')}>✕</button></div>
+          ) : (
+            <input className="input" placeholder="Paste the invite message, or the 4-digit code" value={code} onChange={(e) => { const v = e.target.value; const t = parseInvite(v); if (t) { setTok(t); setCode(''); } else setCode(v.replace(/[^0-9]/g, '').slice(0, 4)); }} />
+          )}
+          <button className="btn-primary" disabled={busy || (!tok && code.length !== 4)} onClick={async () => {
             setBusy(true); setMsg('');
-            try { const j = await joinGroup(ph, code); setJoined(await joinedGroups()); setJoin(false); setOpen({ gid: j.gid, me: j.phone }); }
+            try { const j = await joinGroup(ph, tok || code); setJoined(await joinedGroups()); setJoin(false); setTok(''); setOpen({ gid: j.gid, me: j.phone }); }
             catch (e: any) { setMsg(String(e?.message || e).slice(0, 160)); }
             setBusy(false);
           }}>{busy ? 'Joining…' : 'Join'}</button>

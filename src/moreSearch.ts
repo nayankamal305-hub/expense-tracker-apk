@@ -38,8 +38,8 @@ const STATIC: Entry[] = [
   E('Daily tracker (tiffin, milk, newspaper)', 'Daily trackers', 'trackers', 'dudh doodh akhbar daily count'),
   E('Lend or borrow money, interest', 'Ledger & interest', 'ledger', 'udhaar loan byaj lent borrowed settle'),
   E('Who owes you from splits', 'Bill split: friends', 'friends', 'settle up friends dues'),
-  E('Join a bill-split group with a code', 'Bill split: groups', 'shared', 'group code phone 4-digit trip'),
-  E('Family budget, members and invite code', 'Family & function budget', 'family', 'home shared group admin join'),
+  E('Join a bill-split group (WhatsApp invite or code)', 'Bill split: groups', 'shared', 'group code phone 4-digit trip whatsapp invite'),
+  E('Family budget, members and invite', 'Family & function budget', 'family', 'home shared group admin join whatsapp code'),
   E('Start or stop sharing to the family group', 'Family & function budget', 'family', 'share transactions start date'),
   E('Function budget (wedding, event)', 'Family & function budget', 'family', 'shaadi party function expenses'),
 ];

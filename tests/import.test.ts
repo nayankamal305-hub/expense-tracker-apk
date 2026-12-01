@@ -3,6 +3,7 @@ import { acctPeriodStats } from '../src/accounts';
 import { toPaiseDB, fromPaiseDB } from '../src/store';
 import { searchMore } from '../src/moreSearch';
 import { shareable } from '../src/shareRule';
+import { newToken, isToken, parseInvite, inviteMessage } from '../src/invite';
 import { readTableFile, planTable, isTableLayout, applyTablePlan, undoTablePlan, parseTableDate } from '../src/tableImport';
 import * as XLSXT from 'xlsx';
 import { emptyDB } from '../src/store';
@@ -126,4 +127,18 @@ import { rederiveNames } from '../src/repairLogic';
     const ok = has('backup', 'backup') && has('paise', 'settings') && has('dark', 'settings') && has('goa', 'shared', 'Goa Trip') && has('nayan', 'family') && has('salary', 'deposits') && has('akhbar', 'trackers') && has('pin', 'lock') && searchMore(d, 'zzzz', menu).length === 0 && has('start date', 'family');
     console.log((ok ? 'PASS' : 'FAIL') + ' more search: menu, inside-screen settings, group, account, family, Hinglish words');
   })();
+  (() => {
+    const t = newToken();
+    const set = new Set<string>(); for (let i = 0; i < 500; i++) set.add(newToken());
+    const msg = inviteMessage('group', 'Goa Trip', t);
+    const ok = t.length === 20 && isToken(t) && set.size === 500
+      && parseInvite(msg) === t
+      && parseInvite('hello\nInvite: ETJOIN:' + t + '\nthanks') === t
+      && parseInvite('  ' + t.toLowerCase() + ' ') === t
+      && parseInvite('ETJOIN:ABC123') === null
+      && parseInvite('random text') === null
+      && !isToken('ABCDEF') && !isToken('ABC0EFGHIJKLMNOPQRST');
+    console.log((ok ? 'PASS' : 'FAIL') + ' invite: 20-char tokens unique, picked out of a WhatsApp message, junk rejected');
+  })();
+
 }

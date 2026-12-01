@@ -1,6 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { DB, SplitGroup, Txn } from './types';
 import { uid, timeOf } from './store';
+import { newToken, isToken } from './invite';
 
 /* Friend sync: Firebase (free Spark plan). The key below is a public client key by design; access is controlled by the Firestore rules. */
 const API_KEY = 'AIzaSyAma0gxsn3TDGrq1ubCZN7femnckCTLb3I';
@@ -115,6 +116,26 @@ export async function shareGroup(g: SplitGroup): Promise<{ gid: string; code: st
 
 export function cloudGroupFor(db: DB, gid?: string): SplitGroup | undefined { return gid ? db.groups.find((g) => g.cloud?.gid === gid) : undefined; }
 
+/** Owner only: one long invite token for the whole group. Joining still needs a phone number the owner saved, like the 4-digit code did. */
+export async function shareGroupInvite(g: SplitGroup): Promise<string> {
+  const gid = g.cloud!.gid;
+  const token = g.cloud!.inviteToken || newToken();
+  const s = await cloudSession(true);
+  const phones = g.members.map((m) => phone10(m.phone)).filter((p) => p.length === 10);
+  await fsSet(`groups/${gid}`, { inviteToken: token });
+  for (const p of phones) { try { await fsSet(`invites/${p}_${token}`, { gid, groupName: g.name, ownerName: s.name || '' }); } catch { /* already there */ } }
+  return token;
+}
+
+/** Owner only: the invite stops working (the old 4-digit code keeps working). */
+export async function revokeGroupInvite(g: SplitGroup): Promise<void> {
+  const token = g.cloud?.inviteToken; if (!token) return;
+  const gid = g.cloud!.gid;
+  const phones = g.members.map((m) => phone10(m.phone)).filter((p) => p.length === 10);
+  for (const p of phones) await fsDel(`invites/${p}_${token}`);
+  await fsSet(`groups/${gid}`, { inviteToken: '' });
+}
+
 /** Push one split transaction to its group. Best effort, never throws. */
 export async function pushTxn(db: DB, t: Txn): Promise<boolean> {
   try {
@@ -140,11 +161,11 @@ export const joinedGroups = () => readPref<Joined[]>(PREF_JOINED, []);
 export async function joinGroup(phoneRaw: string, code: string): Promise<Joined> {
   const phone = phone10(phoneRaw);
   if (phone.length !== 10) throw new Error('Enter your 10 digit mobile number.');
-  if (!/^\d{4}$/.test(code)) throw new Error('The code is 4 digits.');
+  if (!/^\d{4}$/.test(code) && !isToken(code.toUpperCase())) throw new Error('The code is 4 digits, or use the invite message.');
   const s = await cloudSession(true);
-  const inv = `${phone}_${code}`;
+  const inv = `${phone}_${code.toUpperCase()}`;
   let invite: any;
-  try { invite = await fsGet(`invites/${inv}`); } catch { throw new Error('That number and code do not match any group. Check both with the group owner.'); }
+  try { invite = await fsGet(`invites/${inv}`); } catch { throw new Error('That number and invite do not match any group. Check both with the group owner.'); }
   const gid = invite.gid as string;
   await fsSet(`groups/${gid}/members/${s.uid}`, { phone, email: s.email, name: s.name, inv });
   const g = await fsGet(`groups/${gid}`);

@@ -3,13 +3,14 @@ import { DB, Txn } from './types';
 import { cloudSession, fsSet, fsGet, fsDel, fsList, jfetch, enc, decDoc, FS } from './cloud';
 import { uid, timeOf } from './store';
 import { shareable } from './shareRule';
+import { newToken, isToken, TOKEN_LEN } from './invite';
 
 /* Family and function groups on the free Firebase Spark plan. Everything money-related is stored as integer paise.
    Local data stays on the phone; only expenses of a group the user joined are sent (family: automatic, switch per group). */
 
 export type FamKind = 'family' | 'function';
 export interface FamMine { fid: string; name: string; kind: FamKind; role: 'admin' | 'member'; code: string; share: boolean; since: number; shareFrom?: string } // share = auto-share my transactions (family only)
-export interface FamInfo { id: string; name: string; kind: FamKind; admin: string; adminName: string; budgetPaise: number; code: string; created: number; shareFrom?: string }
+export interface FamInfo { id: string; name: string; kind: FamKind; admin: string; adminName: string; budgetPaise: number; code: string; created: number; shareFrom?: string; inviteToken?: string }
 export interface FamMember { id: string; role: 'admin' | 'member'; name: string; canAdd: boolean }
 export interface FamTx { id: string; by: string; byName: string; amountPaise: number; kind: 'expense' | 'income'; merchant: string; category: string; date: string; time?: string; note?: string; at: number; split?: { total: number; mine: number; shares: { name: string; share: number; settled: boolean }[] } }
 export interface FamData { info: FamInfo; members: FamMember[]; tx: FamTx[]; fetched: number; from: string }
@@ -45,7 +46,7 @@ export async function createFamily(name: string, kind: FamKind, budgetRupees: nu
 
 export async function joinFamily(codeRaw: string): Promise<FamMine> {
   const code = normCode(codeRaw);
-  if (code.length !== 6) throw new Error('The invite code has 6 letters and numbers.');
+  if (code.length !== 6 && !isToken(code)) throw new Error('The invite code has 6 letters and numbers, or use the invite message.');
   const s = await cloudSession(true);
   let c: any;
   try { c = await fsGet(`famcodes/${code}`); } catch { throw new Error('No group found for this code. Check it with the group admin.'); }
@@ -87,6 +88,23 @@ export async function setShare(fid: string, on: boolean) {
     await wr(K_OUT, q.filter((o) => !(o.path.startsWith(pre) && o.data !== null)));
     if (dropped.length) { const sent = await rd<Record<string, Record<string, string>>>(K_SENT, {}); for (const id of dropped) if (sent[fid]) delete sent[fid][id]; await wr(K_SENT, sent); }
   }
+}
+
+/** Admin only: one long invite token for the WhatsApp invite. Any holder can join; the admin can revoke it and remove members. The 6-letter code keeps working. */
+export async function shareFamilyInvite(f: FamInfo): Promise<string> {
+  const token = f.inviteToken && f.inviteToken.length === TOKEN_LEN ? f.inviteToken : newToken();
+  if (!f.inviteToken) {
+    await fsSet(`famcodes/${token}`, { fid: f.id, name: f.name, kind: f.kind });
+    await fsSet(`families/${f.id}`, { inviteToken: token });
+  }
+  return token;
+}
+
+/** Admin only: the WhatsApp invite stops working (the 6-letter code keeps working). */
+export async function revokeFamilyInvite(f: FamInfo): Promise<void> {
+  if (!f.inviteToken) return;
+  await fsDel(`famcodes/${f.inviteToken}`);
+  await fsSet(`families/${f.id}`, { inviteToken: '' });
 }
 
 /** Admin only: new invite code (old one stops working). */
