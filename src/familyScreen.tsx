@@ -66,7 +66,7 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
   const [me, setMe] = useState('');
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [pending, setPending] = useState(0);
   const [amt, setAmt] = useState(''); const [shop, setShop] = useState(''); const [cat, setCat] = useState('Other'); const [note, setNote] = useState('');
-  const [catF, setCatF] = useState(''); const [openTx, setOpenTx] = useState('');
+  const [catF, setCatF] = useState(''); const [catMoreF, setCatMoreF] = useState(false); const [openTx, setOpenTx] = useState('');
   const [bud, setBud] = useState(''); const [share, setShr] = useState(mine.share); const [sfDate, setSfDate] = useState(mine.shareFrom || ''); const [code, setCode] = useState(mine.code); const [sure, setSure] = useState('');
   const isFn = mine.kind === 'function';
   const cats = useMemo(() => allCategories(db).map((c) => c.name), [db]);
@@ -118,7 +118,8 @@ function FamilyDetail({ db, mine, back }: { db: DB; mine: FamMine; back: () => v
       )}
       {byCat.length > 0 && (
         <div className="card"><div className="card-title">Spent on what</div>
-          {byCat.map(([c, p]) => <button key={c} className="kv" style={{ background: 'none', border: 0, width: '100%', color: 'inherit', fontWeight: catF === c ? 700 : 400 }} onClick={() => setCatF(catF === c ? '' : c)}><span>{c}</span><b>{money(p)}</b></button>)}
+          {(catMoreF ? byCat : byCat.slice(0, 5)).map(([c, p]) => <button key={c} className="kv" style={{ background: 'none', border: 0, width: '100%', color: 'inherit', fontWeight: catF === c ? 700 : 400 }} onClick={() => setCatF(catF === c ? '' : c)}><span>{c}</span><b>{money(p)}</b></button>)}
+          {byCat.length > 5 && <button className="btn-small btn-wide" onClick={() => setCatMoreF(!catMoreF)}>{catMoreF ? 'Less' : `More (${byCat.length - 5} more)`}</button>}
         </div>
       )}
       {!isFn && (

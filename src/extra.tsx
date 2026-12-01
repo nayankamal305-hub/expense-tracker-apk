@@ -38,6 +38,7 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
   const [pick, setPick] = useState(false);
   const [cat, setCatState] = useState(t.category);
   const [newCat, setNewCat] = useState(false);
+  const [catMore, setCatMore] = useState(false);
   const [full, setFull] = useState(false);
   const from = t.origFrom || (t.source === 'sms' ? 'SMS' : t.source === 'email' ? 'Email' : t.source === 'import' ? 'Imported' : t.source === 'recurring' ? 'Recurring' : 'Added by you');
   return (
@@ -52,11 +53,13 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
           <div className="card">
             <div className="card-title">Category</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {(t.kind === 'income' ? incomeCategories(db).map((n) => ({ name: n, color: categoryColor(db, n) })) : allCategories(db)).map((c) => (
+              {(() => { const all = t.kind === 'income' ? incomeCategories(db).map((n) => ({ name: n, color: categoryColor(db, n) })) : allCategories(db); if (catMore || all.length <= 6) return all; const top = all.slice(0, 5); const cur = all.find((c) => c.name === cat); return cur && !top.some((c) => c.name === cur.name) ? [...top, cur] : top; })().map((c) => (
                 <button key={c.name} className={cat === c.name ? 'chip seg-on' : 'chip'} style={cat === c.name ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => { setCatState(c.name); setCat(t, c.name); }}>
                   <CatIcon db={db} name={c.name} size={20} /> {c.name}
                 </button>
               ))}
+              {!catMore && (t.kind === 'income' ? incomeCategories(db).length : allCategories(db).length) > 6 && <button className="chip" onClick={() => setCatMore(true)}>More</button>}
+              {catMore && <button className="chip" onClick={() => setCatMore(false)}>Less</button>}
               {update && <button className="chip" onClick={() => setNewCat(true)}>➕ New</button>}
             </div>
             {newCat && update && <NewCategorySheet kind={t.kind === 'income' ? 'income' : 'expense'} db={db} update={update} close={() => setNewCat(false)} onCreated={(n) => { setCatState(n); setCat(t, n); }} />}

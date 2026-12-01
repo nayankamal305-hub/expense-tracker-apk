@@ -2,7 +2,7 @@ import { getTheme, setTheme, Theme } from './theme';
 import { curSym } from './currency';
 import { PermCard, ReconnectCard } from './permCard';
 import { summarize } from './accounts';
-import { Suspense, lazy, memo, useMemo, useState } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useState } from 'react';
 const TrendCharts = lazy(() => import('./charts').then((m) => ({ default: m.TrendCharts })));
 import {
   DB,
@@ -35,6 +35,7 @@ import {
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { CatIcon, catIcon, NewCategorySheet } from './cat';
+import { searchMore } from './moreSearch';
 import { getProfile, setProfile, firstName, signOutLocal } from './auth';
 import { useBack } from './extra';
 
@@ -54,6 +55,7 @@ export interface Ctx {
 /* ---------- shared bits ---------- */
 
 export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (label: string) => void; segments: { label: string; value: number; color: string; icon?: string }[]; total: number; centerLabel: string }) {
+  const [dAll, setDAll] = useState(false);
   const r = 70;
   const c = 2 * Math.PI * r;
   let offset = 0;
@@ -88,7 +90,7 @@ export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (labe
         <text x="85" y="100" textAnchor="middle" style={{ fill: "var(--muted)" }} fontSize="11">{centerLabel}</text>
       </svg>
       <div style={{ flex: 1, minWidth: 0 }}>
-        {segments.slice(0, 5).map((s) => (
+        {(dAll ? segments : segments.slice(0, 5)).map((s) => (
           <div key={s.label} onClick={() => onPick?.(s.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '5px 0', cursor: onPick ? 'pointer' : undefined }}>
             <span style={{ color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               <span style={{ display: 'inline-block', width: 20, textAlign: 'center', marginRight: 5, fontSize: 14 }}>{s.icon || '•'}</span>
@@ -97,6 +99,7 @@ export function Donut({ segments, total, centerLabel, onPick }: { onPick?: (labe
             <span style={{ color: 'var(--text)', fontWeight: 600 }}>{total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
           </div>
         ))}
+        {segments.length > 5 && <button className="btn-small" onClick={() => setDAll(!dAll)}>{dAll ? 'Less' : `More (${segments.length - 5})`}</button>}
       </div>
     </div>
   );
@@ -291,6 +294,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [catSel, setCatSel] = useState<string | null>(null);
   const [catAll, setCatAll] = useState(false);
+  const [budAll, setBudAll] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const [showCatForm, setShowCatForm] = useState(false);
   const [showIncCatForm, setShowIncCatForm] = useState(false);
@@ -393,7 +397,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
         )}
         <div className="sub" style={{ marginTop: 6 }}>Set a monthly budget per category:</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-          {allCategories(db).slice(0, 8).map((c) => {
+          {(budAll ? allCategories(db) : allCategories(db).slice(0, 5)).map((c) => {
             const cur = db.budgets.find((b) => b.category === c.name);
             return (
               <button
@@ -418,6 +422,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
               </button>
             );
           })}
+          {allCategories(db).length > 5 && <button className="chip" onClick={() => setBudAll(!budAll)}>{budAll ? 'Less' : `More (${allCategories(db).length - 5})`}</button>}
         </div>
       </div>
 
@@ -425,13 +430,13 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
       {byCat.length > 0 && (
         <div className="card">
           <div className="card-title">Categories <span className="sub">(tap to see all)</span></div>
-          {(catAll ? byCat : byCat.slice(0, 6)).map((c) => (
+          {(catAll ? byCat : byCat.slice(0, 5)).map((c) => (
             <div key={c.label} onClick={() => setCatSel(c.label)} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '6px 0', cursor: 'pointer' }}>
               <span>{c.icon} {c.label} <span style={{ color: 'var(--muted)' }}>({c.count} payment{c.count > 1 ? 's' : ''})</span></span>
               <span style={{ fontWeight: 600 }}>{fmtINR(c.value)} · {total > 0 ? Math.round((c.value / total) * 100) : 0}%</span>
             </div>
           ))}
-          {byCat.length > 6 && <button className="btn-small btn-wide" onClick={() => setCatAll(!catAll)}>{catAll ? 'Show less' : `Show more (${byCat.length - 6} more)`}</button>}
+          {byCat.length > 5 && <button className="btn-small btn-wide" onClick={() => setCatAll(!catAll)}>{catAll ? 'Show less' : `More (${byCat.length - 5} more)`}</button>}
         </div>
       )}
 
@@ -690,13 +695,13 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'deposits' },
     { label: '🗓️ Daily trackers', sub: db.trackers.length ? `${db.trackers.length} tracker${db.trackers.length > 1 ? 's' : ''} · tiffin, milk, paper…` : 'Tiffin, milk, newspaper: reminders + monthly count', screen: 'trackers' },
-    { label: '👥 Friends & settle up', sub: 'Who owes you from splits', screen: 'friends' },
-    { label: '🔗 Shared groups', sub: 'Join with a 4-digit code, see who owes whom', screen: 'shared' },
+    { label: '🧾 Bill split: friends & who owes you', sub: 'Friends you split bills with, and who owes you', screen: 'friends' },
+    { label: '🧾 Bill split: groups', sub: 'Trip or flat groups: join with a 4-digit code, see who owes whom', screen: 'shared' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
     { label: '💾 Backup & restore', sub: db.lastBackup ? `Last backup: ${db.lastBackupResult || db.lastBackup}` : 'Save or restore all data as a file', screen: 'backup' },
     { label: '🧾 Receipts', sub: 'All receipt photos: search, filter, zoom, share', screen: 'receipts' },
-    { label: '🏠 Family & function groups', sub: 'Shared home budget and function budgets with family', screen: 'family' },
+    { label: '🏠 Family & function budget (shared)', sub: 'One shared home or function budget with family, with an invite code', screen: 'family' },
     { label: '🛠️ Repair names & transfers', sub: 'Fix wrong income names and move own-account transfers out of income/spending: preview first', screen: 'repair' },
     { label: '🤝 Ledger & interest', sub: 'Money lent or borrowed: monthly interest, payments, settle', screen: 'ledger' },
     { label: '🔁 AutoPay', sub: 'Auto-debits found in SMS, email and imports: how many, and when the next debit is due', screen: 'autopay' },
@@ -707,26 +712,63 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🔒 App lock', sub: (() => { try { return localStorage.getItem('et_lock_v1') ? 'ON: PIN asked when you open the app' : 'Off: set a PIN or fingerprint'; } catch { return 'PIN or fingerprint'; } })(), screen: 'lock' },
     { label: '🔐 Google account', sub: 'Sign in, Gmail accounts to read, Drive backup', screen: 'google' },
   ];
+  const byScreen = new Map(items.map((i) => [i.screen, i]));
+  const sections: { title: string; hint: string; keys: string[] }[] = [
+    { title: 'Add your money data', hint: 'Bring in bank messages, emails and files', keys: ['sms', 'email', 'import', 'receipts'] },
+    { title: 'My money', hint: 'Accounts, auto-debits, bills and loans', keys: ['accounts', 'deposits', 'autopay', 'recurring', 'trackers', 'ledger'] },
+    { title: 'Bill split with friends', hint: 'Split a trip or flat bill and see who owes whom', keys: ['friends', 'shared'] },
+    { title: 'Family & function budget', hint: 'One budget shared with family members', keys: ['family'] },
+    { title: 'Tools', hint: 'Rules, fixes, export and backup', keys: ['rules', 'repair', 'export', 'backup'] },
+    { title: 'Settings', hint: 'Look, lock, currency and sign-in', keys: ['settings', 'currency', 'lock', 'google'] },
+  ];
+  const [q, setQ] = useState('');
+  const [famNames, setFamNames] = useState<string[]>([]);
+  useEffect(() => { import('./familyApi').then((m) => m.famMine()).then((l) => setFamNames(l.map((x) => x.name))).catch(() => {}); }, []);
+  const hits = useMemo(() => searchMore(db, q, items, famNames), [db, q, famNames]);
+  const row = (it: { label: string; sub: string; screen: string }) => (
+    <button key={it.screen} className="menu-item" onClick={() => ctx.openScreen(it.screen)}>
+      <div><div style={{ fontWeight: 600 }}>{it.label}</div><div className="sub">{it.sub}</div></div>
+      <span>›</span>
+    </button>
+  );
   return (
     <div className="screen">
       <div className="greet">More</div>
-      <button className="menu-item" onClick={() => { const n: Theme = theme === 'dark' ? 'light' : 'dark'; setTheme(n); setThemeState(n); }}>
-        <div><div style={{ fontWeight: 600 }}>{theme === 'dark' ? '🌙 Dark theme' : '☀️ Light theme'}</div><div className="sub">Tap to switch to {theme === 'dark' ? 'light' : 'dark'}</div></div>
-        <span>⇄</span>
-      </button>
-      {items.map((it) => (
-        <button key={it.screen} className="menu-item" onClick={() => ctx.openScreen(it.screen)}>
-          <div><div style={{ fontWeight: 600 }}>{it.label}</div><div className="sub">{it.sub}</div></div>
-          <span>›</span>
-        </button>
-      ))}
-      <ProfileCard />
-      <div className="card">
+      <input className="input" type="search" placeholder="🔎 Search: backup, lock, budget, group, dark…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search settings and features" />
+      {q.trim() ? (
+        <>
+          {hits.length === 0 && <div className="empty">Nothing found for "{q}". Try another word, like backup, lock, group or budget.</div>}
+          {hits.map((h) => (
+            <button key={h.title + h.screen} className="menu-item" onClick={() => ctx.openScreen(h.screen)}>
+              <div><div style={{ fontWeight: 600 }}>{h.title}</div><div className="sub">in {h.where}</div></div>
+              <span>›</span>
+            </button>
+          ))}
+        </>
+      ) : (
+        <>
+          {sections.map((sec) => (
+            <div key={sec.title}>
+              <div className="card-title" style={{ marginTop: 14 }}>{sec.title}</div>
+              <div className="sub" style={{ marginBottom: 6 }}>{sec.hint}</div>
+              {sec.keys.map((k) => byScreen.get(k)).filter(Boolean).map((it) => row(it!))}
+              {sec.title === 'Settings' && (
+                <button className="menu-item" onClick={() => { const n: Theme = theme === 'dark' ? 'light' : 'dark'; setTheme(n); setThemeState(n); }}>
+                  <div><div style={{ fontWeight: 600 }}>{theme === 'dark' ? '🌙 Dark theme' : '☀️ Light theme'}</div><div className="sub">Tap to switch to {theme === 'dark' ? 'light' : 'dark'}</div></div>
+                  <span>⇄</span>
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+      {!q.trim() && <ProfileCard />}
+      {!q.trim() && <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.61 (build 74). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.62 (build 75). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

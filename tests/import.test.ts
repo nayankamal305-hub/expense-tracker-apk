@@ -1,6 +1,7 @@
 import { detectAutopays } from '../src/autopay';
 import { acctPeriodStats } from '../src/accounts';
 import { toPaiseDB, fromPaiseDB } from '../src/store';
+import { searchMore } from '../src/moreSearch';
 import { shareable } from '../src/shareRule';
 import { readTableFile, planTable, isTableLayout, applyTablePlan, undoTablePlan, parseTableDate } from '../src/tableImport';
 import * as XLSXT from 'xlsx';
@@ -117,5 +118,12 @@ import { rederiveNames } from '../src/repairLogic';
     const e = { ...base, date: '2026-10-20', createdAt: Date.parse('2026-10-20T10:00:00') };
     const ok = shareable(a, since, '2026-11-05') && !shareable(b, since, '2026-11-05') && shareable(b, since, undefined) && !shareable(c, since, '2026-11-05') && !shareable(e, since, '2026-10-01') && shareable(e, Date.parse('2026-10-01T00:00:00'), '2026-10-01');
     console.log((ok ? 'PASS' : 'FAIL') + ' share rule: start date, imports never, earlier rows only after the member opts in');
+  })();
+  (() => {
+    const d: any = { ...emptyDB(), groups: [{ id: 'g', name: 'Goa Trip', members: [] }], accounts: [{ id: 'a', name: 'Salary SBI', type: 'bank', balance: 1 }], trackers: [{ id: 't', name: 'Milk' }] };
+    const menu = [{ label: 'Backup & restore', sub: 'Save', screen: 'backup' }];
+    const has = (q: string, scr: string, title?: string) => searchMore(d, q, menu, ['Nayan family']).some((h) => h.screen === scr && (!title || h.title.includes(title)));
+    const ok = has('backup', 'backup') && has('paise', 'settings') && has('dark', 'settings') && has('goa', 'shared', 'Goa Trip') && has('nayan', 'family') && has('salary', 'deposits') && has('akhbar', 'trackers') && has('pin', 'lock') && searchMore(d, 'zzzz', menu).length === 0 && has('start date', 'family');
+    console.log((ok ? 'PASS' : 'FAIL') + ' more search: menu, inside-screen settings, group, account, family, Hinglish words');
   })();
 }
