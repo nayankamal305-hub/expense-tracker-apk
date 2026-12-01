@@ -172,8 +172,15 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <div className="greet">Hi {firstName(getProfile()?.name || '')} 👋</div>
       <div className="sub">{periodLabel('month', todayStr())}</div>
       <ReconnectCard />
-      {acctCount > 0 && <div className="card" onClick={() => ctx.openScreen('accounts')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><div style={{ fontWeight: 600 }}>💳 Accounts &amp; cards</div><div className="sub">{acctCount} found from your SMS and email · tap for spent, received, top payees</div></div><div>›</div></div>}
       <PermCard />
+      {db.review.length > 0 && (
+        <button className="review-banner" onClick={ctx.openReview}>
+          📥 {db.review.length} transaction{db.review.length > 1 ? 's' : ''} waiting in Review — tap to confirm
+        </button>
+      )}
+
+      <div className="section-title">This month</div>
+      <div className="sub" style={{ marginTop: -6 }}>What came in, what went out, and the pace.</div>
 
       <div className="card hero">
         <div className="stat-label" style={{ marginBottom: 6 }}>This month only · tap a slice for details</div>
@@ -200,16 +207,11 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       </div>
 
       <Insights db={db} thisMonth={thisMonth} prevMonth={prevMonth} />
+      {acctCount > 0 && <div className="card" onClick={() => ctx.openScreen('accounts')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><div style={{ fontWeight: 600 }}>💳 Accounts &amp; cards</div><div className="sub">{acctCount} found from your SMS and email · tap for spent, received, top payees</div></div><div>›</div></div>}
       {catView && <CategorySheet db={db} label={catView} thisMonth={thisMonth} prevMonth={prevMonth} close={() => setCatView(null)} onEdit={(t) => { setCatView(null); ctx.openDetail(t); }} onDelete={ctx.deleteTxn} />}
 
-      {db.review.length > 0 && (
-        <button className="review-banner" onClick={ctx.openReview}>
-          📥 {db.review.length} transaction{db.review.length > 1 ? 's' : ''} waiting in Review — tap to confirm
-        </button>
-      )}
-
+      <div className="section-title">Bills & dues</div>
       <div className="card">
-        <div className="card-title">Bills & dues</div>
         {unpaid ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
@@ -226,6 +228,7 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
       <input className="input" placeholder="🔍 Search transactions, shops, places…" value={query} onChange={(e) => setQuery(e.target.value)} />
 
       <div className="section-title">Recent transactions</div>
+      <div className="sub" style={{ marginTop: -6 }}>Newest first. Tap one for details, or search above.</div>
       {recent.length === 0 ? (
         <div className="empty">No transactions yet. Tap + to add your first expense, or sync from bank SMS / email.</div>
       ) : (
@@ -350,6 +353,7 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   return (
     <div className="screen">
       <div className="greet">Analyse</div>
+      <div className="sub">Where the money went, budgets, and what is coming up.</div>
       <div className="seg">
         {(['month', 'quarter', 'year', 'all'] as Period[]).map((p) => (
           <button key={p} className={period === p ? 'seg-on' : ''} onClick={() => setPeriod(p)}>{p === 'all' ? 'All time' : p[0].toUpperCase() + p.slice(1)}</button>
@@ -558,6 +562,7 @@ export function HistoryScreen({ ctx }: { ctx: Ctx }) {
   return (
     <div className="screen">
       <div className="greet">History</div>
+      <div className="sub">Every transaction. Pick a period, a day, or tap a row for details.</div>
       <div className="seg">
         {(['month', 'quarter', 'year', 'all'] as Period[]).map((p) => (
           <button key={p} className={period === p ? 'seg-on' : ''} onClick={() => { setPeriod(p); setDay(null); }}>{p === 'all' ? 'All time' : p[0].toUpperCase() + p.slice(1)}</button>
@@ -766,7 +771,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       {!q.trim() && <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.63 (build 76). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.64 (build 77). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>}
     </div>
