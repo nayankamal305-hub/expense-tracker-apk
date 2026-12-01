@@ -135,6 +135,7 @@ export interface DB {
   v: number;
   txns: Txn[];
   budgets: Budget[];
+  totalBudget?: Budget; // one overall monthly budget (category field unused)
   bills: Bill[];
   accounts: Account[];
   rules: MerchantRule[];

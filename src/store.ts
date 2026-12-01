@@ -191,6 +191,7 @@ function mapMoney(db: any, f: (x: any) => any): any {
     review: (db.review || []).map(tx),
     ignored: db.ignored ? db.ignored.map((g: any) => ({ ...g, item: tx(g.item) })) : db.ignored,
     budgets: (db.budgets || []).map((b: any) => ({ ...b, monthlyLimit: f(b.monthlyLimit), ...(b.months ? { months: Object.fromEntries(Object.entries(b.months).map(([k, v]) => [k, f(v)])) } : {}) })),
+    ...(db.totalBudget ? { totalBudget: { ...db.totalBudget, monthlyLimit: f(db.totalBudget.monthlyLimit), ...(db.totalBudget.months ? { months: Object.fromEntries(Object.entries(db.totalBudget.months).map(([k, v]) => [k, f(v)])) } : {}) } } : {}),
     bills: (db.bills || []).map((b: any) => ({ ...b, amount: f(b.amount), ...(b.minDue != null ? { minDue: f(b.minDue) } : {}) })),
     accounts: (db.accounts || []).map((a: any) => ({ ...a, balance: f(a.balance) })),
     recurring: (db.recurring || []).map((r: any) => ({ ...r, amount: f(r.amount) })),

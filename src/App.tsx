@@ -3,6 +3,7 @@ import { rederiveNames, applyRederived } from './repairLogic';
 // rarely used screens load only when opened: smaller start-up work and less memory
 const CurrencyScreen = lazy(() => import('./currencyScreen').then((m) => ({ default: m.CurrencyScreen })));
 const AutoAccountsScreen = lazy(() => import('./accountsScreen').then((m) => ({ default: m.AutoAccountsScreen })));
+const AutopayScreen = lazy(() => import('./autopayScreen').then((m) => ({ default: m.AutopayScreen })));
 const LedgerScreen = lazy(() => import('./ledgerScreen').then((m) => ({ default: m.LedgerScreen })));
 const FamilyScreen = lazy(() => import('./familyScreen').then((m) => ({ default: m.FamilyScreen })));
 const RepairScreen = lazy(() => import('./repairScreen').then((m) => ({ default: m.RepairScreen })));
@@ -367,6 +368,7 @@ export default function App() {
       {screen === 'family' && <FamilyScreen db={db} back={() => setScreen(null)} />}
       {screen === 'ledger' && <LedgerScreen db={db} update={update} showDue={dueFocus} back={() => { setScreen(null); setDueFocus(false); }} />}
       {screen === 'accounts' && <AutoAccountsScreen db={db} update={update} back={() => setScreen(null)} />}
+      {screen === 'autopay' && <AutopayScreen db={db} back={() => setScreen(null)} />}
       {screen === 'currency' && <CurrencyScreen back={() => setScreen(null)} />}
       {screen === 'lock' && <LockSettings back={() => setScreen(null)} />}
       {screen === 'export' && <ExportScreen db={db} back={() => setScreen(null)} />}
@@ -375,7 +377,7 @@ export default function App() {
       {screen === 'backup' && <BackupScreen ctx={moreCtx} />}
       {screen === 'rules' && <RulesScreen ctx={moreCtx} />}
       {screen === 'recurring' && <RecurringScreen ctx={moreCtx} />}
-      {screen === 'accounts' && <AccountsScreen ctx={moreCtx} />}
+      {screen === 'deposits' && <AccountsScreen ctx={moreCtx} />}
       {screen === 'google' && <GoogleScreen ctx={moreCtx} />}
       {screen === 'trackers' && <TrackerScreen ctx={moreCtx} />}
       {screen === 'friends' && <FriendsScreen ctx={moreCtx} />}

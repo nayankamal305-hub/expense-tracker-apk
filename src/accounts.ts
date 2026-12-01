@@ -105,3 +105,29 @@ export function summarize(txns: Txn[], prefs: AcctPrefs = {}): AcctSummary[] {
   }
   return out.sort((a, b) => b.count - a.count);
 }
+
+export interface AcctPeriodStats {
+  spent: number; received: number; count: number;
+  top: { name: string; amount: number; n: number }[];
+  rows: Txn[];
+  buckets: { label: string; spent: number; received: number }[];
+}
+/** One account's numbers inside a date range (inclusive). Transfers are left out. Bars: days for a month, months otherwise (years for a long all-time range). */
+export function acctPeriodStats(list: Txn[], from: string, to: string, period: 'month' | 'quarter' | 'year' | 'all'): AcctPeriodStats {
+  const rows = list.filter((t) => (t.kind === 'expense' || t.kind === 'income') && t.date >= from && t.date <= to)
+    .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  let spent = 0, received = 0;
+  const payees = new Map<string, { amount: number; n: number }>();
+  const byYear = period === 'all' && (parseInt(to.slice(0, 4), 10) - parseInt(from.slice(0, 4), 10)) >= 2;
+  const bk = new Map<string, { spent: number; received: number }>();
+  for (const t of rows) {
+    const k = period === 'month' ? t.date.slice(8, 10) : byYear ? t.date.slice(0, 4) : t.date.slice(0, 7);
+    const b = bk.get(k) || { spent: 0, received: 0 };
+    if (t.kind === 'expense') { spent += t.amount; b.spent += t.amount; const p = payees.get(t.merchant) || { amount: 0, n: 0 }; p.amount += t.amount; p.n++; payees.set(t.merchant, p); }
+    else { received += t.amount; b.received += t.amount; }
+    bk.set(k, b);
+  }
+  const mn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const buckets = [...bk.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => ({ label: period === 'month' ? String(parseInt(k, 10)) : byYear ? k : (mn[parseInt(k.slice(5, 7), 10) - 1] + (period === 'all' ? " '" + k.slice(2, 4) : '')), ...v }));
+  return { spent, received, count: rows.length, top: [...payees.entries()].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.amount - a.amount).slice(0, 5), rows, buckets };
+}

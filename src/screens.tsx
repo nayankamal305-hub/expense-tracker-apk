@@ -185,6 +185,8 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
         )}
       </div>
 
+      <TotalBudgetCard db={db} update={ctx.update} spent={spent} monthKeys={[monthKey(todayStr())]} label={periodLabel('month', todayStr())} singleMonth={monthKey(todayStr())} />
+
       <div className="card">
         <div className="card-title">Today &amp; pace</div>
         <div className="insight">
@@ -231,6 +233,56 @@ export function HomeScreen({ ctx }: { ctx: Ctx }) {
 }
 
 /* ---------- Analyse ---------- */
+
+
+/** One overall monthly budget: set it, see the limit for the period, what is spent and what is left. */
+function TotalBudgetCard({ db, update, spent, monthKeys, label, singleMonth }: { db: DB; update: (fn: (d: DB) => DB) => void; spent: number; monthKeys: string[]; label: string; singleMonth?: string }) {
+  const tb = db.totalBudget;
+  const [edit, setEdit] = useState(false);
+  const [val, setVal] = useState('');
+  const limit = tb ? monthKeys.reduce((a, k) => a + budgetLimit(tb, k), 0) : 0;
+  const left = limit - spent;
+  const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
+  const num = parseFloat(val.replace(/[^\d.]/g, ''));
+  const ok = !isNaN(num) && num > 0;
+  const save = (onlyThisMonth: boolean) => {
+    update((d) => {
+      const old = d.totalBudget;
+      if (onlyThisMonth && singleMonth) return { ...d, totalBudget: { category: 'Total', monthlyLimit: old?.monthlyLimit ?? num, months: { ...(old?.months || {}), [singleMonth]: num } } };
+      return { ...d, totalBudget: { category: 'Total', monthlyLimit: num, months: old?.months } };
+    });
+    setEdit(false);
+  };
+  return (
+    <div className="card">
+      <div className="card-title">Total budget · {label}</div>
+      {tb && limit > 0 ? (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <div><div className="stat-label">Budget</div><div className="stat-val">{fmtINR(limit)}</div></div>
+            <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(spent)}</div></div>
+            <div><div className="stat-label">{left >= 0 ? 'Left' : 'Over by'}</div><div className="stat-val" style={{ color: left >= 0 ? 'var(--pos)' : '#ff4757' }}>{fmtINR(Math.abs(left))}</div></div>
+          </div>
+          <div className="ring" style={{ marginTop: 8 }}><div style={{ width: `${Math.min(100, pct)}%`, background: pct > 100 ? '#ff4757' : 'var(--accent)' }} /></div>
+          <div className="sub">{pct}% used</div>
+        </>
+      ) : <div className="sub">No total budget set{tb ? ' for this period' : ''}. Set one to see how much is left.</div>}
+      {!edit ? (
+        <button className="btn-small" style={{ marginTop: 8 }} onClick={() => { setVal(tb ? String(singleMonth ? budgetLimit(tb, singleMonth) : tb.monthlyLimit) : ''); setEdit(true); }}>{tb ? 'Change total budget' : 'Set total budget'}</button>
+      ) : (
+        <div style={{ marginTop: 8 }}>
+          <input className="input" inputMode="decimal" placeholder={`Monthly total budget (${curSym()})`} value={val} onChange={(e) => setVal(e.target.value)} />
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+            <button className="btn-small" disabled={!ok} onClick={() => save(false)}>Save for every month</button>
+            {singleMonth && <button className="btn-small" disabled={!ok} onClick={() => save(true)}>Only this month</button>}
+            {tb && <button className="btn-small" style={{ color: 'var(--neg)' }} onClick={() => { if (confirm('Remove the total budget?')) { update((d) => ({ ...d, totalBudget: undefined })); setEdit(false); } }}>Remove</button>}
+            <button className="btn-small" onClick={() => setEdit(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
   const { db } = ctx;
@@ -321,6 +373,8 @@ export function AnalyseScreen({ ctx }: { ctx: Ctx }) {
       </div>
 
       <Suspense fallback={null}><TrendCharts db={db} period={period} anchor={anchor} kind={kind} onShift={(d) => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', d))} colorOf={(c) => categoryColor(db, c)} /></Suspense>
+
+      <TotalBudgetCard db={db} update={ctx.update} spent={txnsInRange(db, s, e).filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0)} monthKeys={(() => { const k: string[] = []; const sd = parseDate(s); for (let i = 0; i < months; i++) k.push(monthKey(toDateStr(new Date(sd.getFullYear(), sd.getMonth() + i, 1)))); return period === 'month' ? [monthKey(anchor)] : k; })()} label={periodLabel(period, anchor)} singleMonth={period === 'month' ? monthKey(anchor) : undefined} />
 
       <div className="card">
         <div className="card-title">Budgets {months > 1 ? `(× ${months} months)` : ''}</div>
@@ -634,7 +688,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '📧 Email auto-sync', sub: db.lastSync ? `Last sync: ${db.lastSyncResult || db.lastSync}` : 'Read bank emails into Review', screen: 'email' },
     { label: '💬 Add from bank SMS', sub: 'Paste an SMS, or read your phone inbox', screen: 'sms' },
     { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
-    { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'accounts' },
+    { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'deposits' },
     { label: '🗓️ Daily trackers', sub: db.trackers.length ? `${db.trackers.length} tracker${db.trackers.length > 1 ? 's' : ''} · tiffin, milk, paper…` : 'Tiffin, milk, newspaper: reminders + monthly count', screen: 'trackers' },
     { label: '👥 Friends & settle up', sub: 'Who owes you from splits', screen: 'friends' },
     { label: '🔗 Shared groups', sub: 'Join with a 4-digit code, see who owes whom', screen: 'shared' },
@@ -645,6 +699,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '🏠 Family & function groups', sub: 'Shared home budget and function budgets with family', screen: 'family' },
     { label: '🛠️ Repair names & transfers', sub: 'Fix wrong income names and move own-account transfers out of income/spending: preview first', screen: 'repair' },
     { label: '🤝 Ledger & interest', sub: 'Money lent or borrowed: monthly interest, payments, settle', screen: 'ledger' },
+    { label: '🔁 AutoPay', sub: 'Auto-debits found in SMS, email and imports: how many, and when the next debit is due', screen: 'autopay' },
     { label: '💳 Accounts & cards', sub: 'Found automatically from SMS and email: spent, received, top payees', screen: 'accounts' },
     { label: '💱 Currency & converter', sub: 'App currency, live rates: USD ⇄ INR, EUR, CNY…', screen: 'currency' },
     { label: '⚙️ Settings & customize', sub: 'Theme, accent colour, paise, start screen, Gmail check time', screen: 'settings' },
@@ -669,7 +724,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
       <div className="card">
         <div className="card-title">About this build</div>
         <div className="sub">
-          Expense Tracker v1.9.59 (build 72). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
+          Expense Tracker v1.9.60 (build 73). Data stays on this phone (and your own Google Drive backup). Bank SMS and Gmail bank emails (Gmail API, your accounts) are read automatically and added to your ledger. Duplicates are skipped and non-transactions go to an Ignored list you can restore. Sideloaded build, not on Play Store.
         </div>
       </div>
     </div>

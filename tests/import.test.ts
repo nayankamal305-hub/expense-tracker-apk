@@ -1,3 +1,6 @@
+import { detectAutopays } from '../src/autopay';
+import { acctPeriodStats } from '../src/accounts';
+import { toPaiseDB, fromPaiseDB } from '../src/store';
 import { shareable } from '../src/shareRule';
 import { readTableFile, planTable, isTableLayout, applyTablePlan, undoTablePlan, parseTableDate } from '../src/tableImport';
 import * as XLSXT from 'xlsx';
@@ -74,5 +77,35 @@ import { rederiveNames } from '../src/repairLogic';
     console.log((d9.txns.length > 0 && anyShared === 0 ? 'PASS' : 'FAIL') + ' share rule: ' + d9.txns.length + ' imported rows, ' + anyShared + ' shareable even with since=0');
     const und = undoTablePlan(d9 as any, pl9 as any);
     console.log((und.txns.length === 0 ? 'PASS' : 'FAIL') + ' import undo leaves no rows to share');
+  })();
+  (() => {
+    const mk = (id: string, merchant: string, amount: number, date: string, orig?: string, source: any = 'sms', kind: any = 'expense'): any => ({ id, kind, amount, merchant, category: 'Other', date, orig, source, createdAt: 1 });
+    const T = '2026-12-01';
+    const tx = [
+      mk('a1', 'Raise Securities', 333, '2026-09-01', 'Rs 333 debited via AutoPay mandate'), mk('a2', 'Raise Securities', 333, '2026-10-01'), mk('a3', 'Raise Securities', 333, '2026-11-01'),
+      mk('b1', 'Gym', 1500, '2026-08-31'), mk('b2', 'Gym', 1500, '2026-09-30'), mk('b3', 'Gym', 1520, '2026-10-31'), mk('b4', 'Gym', 1500, '2026-11-30'),
+      mk('c1', 'Chai', 20, '2026-10-03'), mk('c2', 'Chai', 20, '2026-11-20'),
+      mk('d1', 'Old Mandate', 99, '2026-02-05', 'e-mandate debit'),
+      mk('e1', 'Rent', 7000, '2026-09-05', undefined, 'manual'), mk('e2', 'Rent', 7000, '2026-10-05', undefined, 'manual'), mk('e3', 'Rent', 7000, '2026-11-05', undefined, 'manual'),
+      mk('f1', 'Old Shop', 50, '2016-01-05', undefined, 'import'), mk('f2', 'Old Shop', 50, '2016-02-05', undefined, 'import'), mk('f3', 'Old Shop', 50, '2016-03-05', undefined, 'import'),
+    ];
+    const r = detectAutopays(tx, T); const by = (n: string) => r.find((x) => x.name === n);
+    const ok1 = by('Raise Securities')?.kind === 'confirmed' && by('Raise Securities')?.next === '2026-12-01' && by('Raise Securities')?.running === true;
+    const ok2 = by('Gym')?.kind === 'pattern' && by('Gym')?.next === '2026-12-31' && by('Gym')?.amountVaries === false;
+    const ok3 = !by('Chai') && !by('Rent') && !by('Old Shop');
+    const ok4 = by('Old Mandate')?.running === false && by('Old Mandate')?.next === null;
+    console.log((ok1 ? 'PASS' : 'FAIL') + ' autopay: confirmed from text, next debit date');
+    console.log((ok2 ? 'PASS' : 'FAIL') + ' autopay: monthly pattern on the last day of month, labelled pattern, ' + by('Gym')?.next);
+    console.log((ok3 ? 'PASS' : 'FAIL') + ' autopay: 2 chai buys, manual rent and 2016 imports are not autopays');
+    console.log((ok4 ? 'PASS' : 'FAIL') + ' autopay: named but stale one is "not seen lately" with no next date');
+    const st = acctPeriodStats([mk('p1', 'A', 100, '2026-11-02'), mk('p2', 'B', 50, '2026-11-30', undefined, 'sms', 'income'), mk('p3', 'C', 70, '2026-10-31'), mk('p4', 'T', 999, '2026-11-10', undefined, 'sms', 'transfer')], '2026-11-01', '2026-11-30', 'month');
+    console.log((st.spent === 100 && st.received === 50 && st.count === 2 && st.buckets.length === 2 ? 'PASS' : 'FAIL') + ' account period: Nov only, transfer left out');
+    const q = acctPeriodStats([mk('p1', 'A', 100, '2026-11-02'), mk('p3', 'C', 70, '2026-10-31')], '2026-10-01', '2026-12-31', 'quarter');
+    console.log((q.spent === 170 && q.buckets.map((b) => b.label).join() === 'Oct,Nov' ? 'PASS' : 'FAIL') + ' account period: quarter by month');
+  })();
+  (() => {
+    const d: any = { ...emptyDB(), totalBudget: { category: 'Total', monthlyLimit: 25000.5, months: { '2026-12': 30000 } } };
+    const disk = toPaiseDB(d); const back = fromPaiseDB(JSON.parse(JSON.stringify(disk)));
+    console.log((disk.totalBudget.monthlyLimit === 2500050 && disk.totalBudget.months['2026-12'] === 3000000 && back.totalBudget.monthlyLimit === 25000.5 && back.totalBudget.months['2026-12'] === 30000 && !toPaiseDB(emptyDB()).totalBudget ? 'PASS' : 'FAIL') + ' total budget: saved as paise, read back as rupees');
   })();
 }

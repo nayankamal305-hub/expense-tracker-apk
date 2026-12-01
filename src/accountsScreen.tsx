@@ -1,7 +1,25 @@
 import { useMemo, useState } from 'react';
 import { DB } from './types';
-import { fmtINR } from './store';
-import { summarize, AcctSummary, acctOf } from './accounts';
+import { fmtINR, periodRange, periodLabel, shiftPeriod, todayStr } from './store';
+import { summarize, AcctSummary, acctOf, assignAccounts, acctPeriodStats, AcctPeriodStats } from './accounts';
+import type { Period, Txn } from './types';
+
+function PeriodBar({ period, setPeriod, anchor, setAnchor }: { period: Period; setPeriod: (p: Period) => void; anchor: string; setAnchor: (a: string) => void }) {
+  return (
+    <>
+      <div className="seg">
+        {(['month', 'quarter', 'year', 'all'] as Period[]).map((p) => <button key={p} className={period === p ? 'seg-on' : ''} onClick={() => setPeriod(p)}>{p === 'all' ? 'All time' : p[0].toUpperCase() + p.slice(1)}</button>)}
+      </div>
+      {period !== 'all' && (
+        <div className="period-nav">
+          <button onClick={() => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', -1))}>‹</button>
+          <span>{periodLabel(period, anchor)}</span>
+          <button onClick={() => setAnchor(shiftPeriod(anchor, period as 'month' | 'quarter' | 'year', 1))}>›</button>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function AutoAccountsScreen({ db, back, update }: { db: DB; back: () => void; update?: (fn: (d: DB) => DB) => void }) {
   const prefs = db.acctPrefs || {};
@@ -9,29 +27,33 @@ export function AutoAccountsScreen({ db, back, update }: { db: DB; back: () => v
   const hiddenList = useMemo(() => { const all = summarize(db.txns, Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, { ...v, hidden: false }]))); return all.filter((a) => prefs[a.key]?.hidden); }, [db.txns, db.acctPrefs]);
   const setPref = (key: string, p: { name?: string; hidden?: boolean; mergeInto?: string } | null) => update?.((d) => { const m = { ...(d.acctPrefs || {}) }; if (p) m[key] = { ...(m[key] || {}), ...p }; else delete m[key]; return { ...d, acctPrefs: m }; });
   const [sel, setSel] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>('month');
+  const [anchor, setAnchor] = useState(todayStr());
+  const [from, to] = useMemo(() => periodRange(period, anchor, db), [period, anchor, db.txns]);
+  const byKey = useMemo(() => { const asg = assignAccounts(db.txns, prefs); const m = new Map<string, Txn[]>(); for (const t of db.txns) { const x = asg.get(t.id); if (!x) continue; const l = m.get(x.key) || []; l.push(t); m.set(x.key, l); } return m; }, [db.txns, db.acctPrefs]);
+  const stats = useMemo(() => { const m = new Map<string, AcctPeriodStats>(); for (const a of list) m.set(a.key, acctPeriodStats(byKey.get(a.key) || [], from, to, period)); return m; }, [list, byKey, from, to, period]);
   const cur = list.find((a) => a.key === sel) || null;
-  if (cur) return <AcctDetail a={cur} others={list.filter((x) => x.key !== cur.key)} prefs={prefs} setPref={setPref} canEdit={!!update} back={() => setSel(null)} />;
+  if (cur) return <AcctDetail a={cur} st={stats.get(cur.key)!} bar={<PeriodBar period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor} />} periodText={periodLabel(period, anchor)} period={period} others={list.filter((x) => x.key !== cur.key)} prefs={prefs} setPref={setPref} canEdit={!!update} back={() => setSel(null)} />;
   return (
     <div className="screen">
       <button className="back-btn" onClick={back}>‹ Back</button>
       <div className="greet">Accounts &amp; cards</div>
       <div className="sub">Found automatically from your bank SMS and emails (one account per bank, each credit card on its own). Tap one for details.</div>
+      <PeriodBar period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor} />
       {list.length === 0 && <div className="empty">No account or card found yet. They appear as soon as a transaction mentions one, e.g. "A/c XX1234" or "card xx8094".</div>}
       {list.map((a) => (
         <div key={a.key} className="card" onClick={() => setSel(a.key)} style={{ cursor: 'pointer' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <div style={{ fontWeight: 700 }}>{a.kind === 'card' ? '💳' : '🏦'} {a.label}{a.digits && a.digits.length && a.kind === 'account' && !/••/.test(a.label) ? <span className="sub"> · ending {a.digits.join(', ')}</span> : null}</div>
-            <div className="sub">{a.count} txns ›</div>
+            <div className="sub">{stats.get(a.key)!.count} txns ›</div>
           </div>
+          {(() => { const st = stats.get(a.key)!; return (<>
           <div className="stat-row" style={{ marginTop: 6 }}>
-            <div><div className="stat-label">Total spent</div><div className="stat-val">{fmtINR(a.spent)}</div></div>
-            <div><div className="stat-label">Total received</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(a.received)}</div></div>
+            <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(st.spent)}</div></div>
+            <div><div className="stat-label">Received</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(st.received)}</div></div>
           </div>
-          <div className="sub" style={{ marginTop: 4 }}>Net {fmtINR(a.received - a.spent)} · this month: spent {fmtINR(a.spentMonth)}, received {fmtINR(a.receivedMonth)}</div>
-          <div className="stat-row" style={{ display: 'none' }}>
-            <div><div className="stat-label">Spent (month)</div><div className="stat-val">{fmtINR(a.spentMonth)}</div></div>
-            <div><div className="stat-label">Received (month)</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(a.receivedMonth)}</div></div>
-          </div>
+          <div className="sub" style={{ marginTop: 4 }}>{periodLabel(period, anchor)} · {st.count} txn{st.count === 1 ? '' : 's'} · Net {fmtINR(st.received - st.spent)}</div>
+          </>); })()}
         </div>
       ))}
       {hiddenList.length > 0 && (
@@ -50,40 +72,49 @@ export function AutoAccountsScreen({ db, back, update }: { db: DB; back: () => v
   );
 }
 
-function AcctDetail({ a, back, others, prefs, setPref, canEdit }: { a: AcctSummary; back: () => void; others: AcctSummary[]; prefs: NonNullable<DB['acctPrefs']>; setPref: (k: string, p: { name?: string; hidden?: boolean; mergeInto?: string } | null) => void; canEdit: boolean }) {
+function AcctDetail({ st, bar, periodText, period, a, back, others, prefs, setPref, canEdit }: { st: AcctPeriodStats; bar: React.ReactNode; periodText: string; period: Period; a: AcctSummary; back: () => void; others: AcctSummary[]; prefs: NonNullable<DB['acctPrefs']>; setPref: (k: string, p: { name?: string; hidden?: boolean; mergeInto?: string } | null) => void; canEdit: boolean }) {
   const [name, setName] = useState(prefs[a.key]?.name || '');
   const [msg, setMsg] = useState('');
   const [mergeTo, setMergeTo] = useState('');
-  const max = Math.max(1, ...a.trend.map((t) => t.spent));
-  const mn = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' });
+  const [lim, setLim] = useState(15);
   return (
     <div className="screen">
       <button className="back-btn" onClick={back}>‹ Back</button>
       <div className="greet">{a.label}</div>
       {a.digits && a.digits.length > 0 && <div className="sub">One account per bank and one entry per credit card. Digits seen: {a.digits.join(', ')}</div>}
+      {bar}
       <div className="card">
+        <div className="card-title">{periodText}</div>
         <div className="stat-row">
-          <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(a.spent)}</div></div>
-          <div><div className="stat-label">Received</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(a.received)}</div></div>
-          <div><div className="stat-label">Transactions</div><div className="stat-val">{a.count}</div></div>
+          <div><div className="stat-label">Spent</div><div className="stat-val">{fmtINR(st.spent)}</div></div>
+          <div><div className="stat-label">Received</div><div className="stat-val" style={{ color: 'var(--pos)' }}>{fmtINR(st.received)}</div></div>
+          <div><div className="stat-label">Transactions</div><div className="stat-val">{st.count}</div></div>
         </div>
-        <div className="sub" style={{ marginTop: 6 }}>This month: spent {fmtINR(a.spentMonth)}, received {fmtINR(a.receivedMonth)}, {a.countMonth} transactions.</div>
+        <div className="sub" style={{ marginTop: 6 }}>Net {fmtINR(st.received - st.spent)}. All time on this account: spent {fmtINR(a.spent)}, received {fmtINR(a.received)}, {a.count} transactions.</div>
       </div>
       <div className="card">
-        <div className="card-title">Spending, last 6 months</div>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 110, marginTop: 8 }}>
-          {a.trend.map((t) => (
-            <div key={t.month} style={{ flex: 1, textAlign: 'center' }}>
-              <div title={fmtINR(t.spent)} style={{ height: Math.max(3, (t.spent / max) * 80), background: 'var(--accent)', borderRadius: 4 }} />
-              <div className="sub" style={{ fontSize: 10 }}>{mn(t.month)}</div>
+        <div className="card-title">Spent and received, {period === 'month' ? 'by day' : 'by ' + (st.buckets.length && /^\d{4}$/.test(st.buckets[0].label) ? 'year' : 'month')}</div>
+        {st.buckets.length === 0 && <div className="sub">Nothing in this period.</div>}
+        {st.buckets.length > 0 && (() => { const mx = Math.max(1, ...st.buckets.map((x) => Math.max(x.spent, x.received))); return (
+          <div style={{ overflowX: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120, marginTop: 8, minWidth: st.buckets.length > 12 ? st.buckets.length * 26 : undefined }}>
+              {st.buckets.map((t) => (
+                <div key={t.label} style={{ flex: 1, textAlign: 'center', minWidth: 18 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 2, height: 90 }}>
+                    <div title={'Spent ' + fmtINR(t.spent)} style={{ width: '45%', height: Math.max(t.spent > 0 ? 3 : 0, (t.spent / mx) * 88), background: 'var(--neg)', borderRadius: 3 }} />
+                    <div title={'Received ' + fmtINR(t.received)} style={{ width: '45%', height: Math.max(t.received > 0 ? 3 : 0, (t.received / mx) * 88), background: 'var(--pos)', borderRadius: 3 }} />
+                  </div>
+                  <div className="sub" style={{ fontSize: 10 }}>{t.label}</div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>); })()}
+        <div className="sub">Red is spent, green is received.</div>
       </div>
       <div className="card">
-        <div className="card-title">Top payees</div>
-        {a.top.length === 0 && <div className="sub">No spending yet.</div>}
-        {a.top.map((p) => (
+        <div className="card-title">Top payees · {periodText}</div>
+        {st.top.length === 0 && <div className="sub">No spending in this period.</div>}
+        {st.top.map((p) => (
           <div key={p.name} className="kv"><span>{p.name} <span className="sub">· {p.n}x</span></span><b>{fmtINR(p.amount)}</b></div>
         ))}
       </div>
@@ -110,10 +141,12 @@ function AcctDetail({ a, back, others, prefs, setPref, canEdit }: { a: AcctSumma
         </div>
       )}
       <div className="card">
-        <div className="card-title">Latest</div>
-        {a.recent.map((t) => (
+        <div className="card-title">Transactions · {periodText}</div>
+        {st.rows.length === 0 && <div className="sub">Nothing in this period.</div>}
+        {st.rows.slice(0, lim).map((t) => (
           <div key={t.id} className="kv"><span>{t.merchant} <span className="sub">· {t.date}</span></span><b style={{ color: t.kind === 'income' ? 'var(--pos)' : undefined }}>{t.kind === 'income' ? '+' : '-'}{fmtINR(t.amount)}</b></div>
         ))}
+        {st.rows.length > 15 && <button className="btn-small btn-wide" onClick={() => setLim(lim > 15 ? 15 : st.rows.length)}>{lim > 15 ? 'Show less' : `Show more (${st.rows.length - 15} more)`}</button>}
       </div>
     </div>
   );
