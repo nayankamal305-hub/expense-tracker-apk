@@ -47,6 +47,7 @@ export function emptyDB(): DB {
     review: [],
     customCategories: [],
     emailSenders: [...DEFAULT_EMAIL_SENDERS],
+    smsSenders: [],
     googleEmail: null,
     lastSync: null,
     lastSyncResult: null,

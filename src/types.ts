@@ -143,6 +143,7 @@ export interface DB {
   review: ReviewItem[];
   customCategories: CustomCategory[];
   emailSenders: string[];
+  smsSenders: string[]; // SMS sender ids the user chose (e.g. SBIUPI); empty means auto-detect every bank-like SMS as before
   googleEmail: string | null;
   lastSync: string | null;
   lastSyncResult: string | null;

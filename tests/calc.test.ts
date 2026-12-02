@@ -1,5 +1,5 @@
 // Run with: npm test  (bundles with esbuild, runs with node, no extra packages)
-import { isOwnLoose, senderName, parseBankSMS, detectKind, notTxnReason, looksLikeBankSMS, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
+import { isOwnLoose, senderName, parseBankSMS, detectKind, notTxnReason, looksLikeBankSMS, smsSenderAllowed, setOwnNames, reparseSaved, toReviewItem } from '../src/parse';
 import { balances, GroupData, enc, dec } from '../src/cloud';
 import { formatMoney } from '../src/currency';
 import { toPaiseDB, fromPaiseDB, loadDB, saveDB, periodRange, postDueRecurring, exportCSV, emptyDB, periodMonths } from '../src/store';
@@ -38,6 +38,11 @@ const u2 = 'Dear UPI user A/C X1234 credited by 500.00 on date 04Oct26 trf from 
 const u2p = parseBankSMS(u2);
 t('sbi upi credit parsed', !!u2p && u2p.kind === 'income' && u2p.amount === 500, JSON.stringify(u2p));
 eq('sbi upi credit payer and date', [u2p?.merchant, u2p?.date], ['Ramesh Kumar', '2026-10-04']);
+// user-chosen SMS senders: empty list keeps auto behaviour, a non-empty list restricts to those ids
+t('sms sender filter empty allows all', smsSenderAllowed('JK-SBIUPI-S', []) && smsSenderAllowed('VM-RANDOM', []));
+t('sms sender filter matches chosen id', smsSenderAllowed('JK-SBIUPI-S', ['SBIUPI']) && smsSenderAllowed('AX-HDFCBK', ['sbiupi', 'hdfcbk']));
+t('sms sender filter blocks others', !smsSenderAllowed('VM-LMNOPQ', ['SBIUPI']) && !smsSenderAllowed('', ['SBIUPI']));
+t('sms sender filter ignores short entries', !smsSenderAllowed('VM-AXISBK', ['SBIUPI', 'ax']) && smsSenderAllowed('VM-AX', ['ax']));
 t('completed debit passes the filter', notTxnReason('Rs.1,250.50 debited from A/c XX1234 on 12-11-26 to VPA zomato@icici. UPI Ref 123456789012.') === null);
 eq('detectKind debit', detectKind('Rs 10 debited from your account'), 'expense');
 eq('detectKind credit', detectKind('Rs 10 credited to your account'), 'income');

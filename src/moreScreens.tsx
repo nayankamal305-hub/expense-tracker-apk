@@ -111,6 +111,7 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [newSender, setNewSender] = useState('');
+  const [newSmsSender, setNewSmsSender] = useState('');
   const [nAccess, setNAccess] = useState(false);
   useEffect(() => { notifAccess().then(setNAccess); }, []);
 
@@ -147,6 +148,20 @@ export function EmailScreen({ ctx }: { ctx: MoreCtx }) {
         <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
           <input className="input" style={{ flex: 1 }} placeholder="Add sender domain (e.g. yesbank.in)" value={newSender} onChange={(e) => setNewSender(e.target.value)} />
           <button className="btn-small" onClick={() => { const v = newSender.trim().toLowerCase(); if (v && !db.emailSenders.includes(v)) ctx.update((d) => ({ ...d, emailSenders: [...d.emailSenders, v] })); setNewSender(''); }}>Add</button>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-title">SMS senders</div>
+        <div className="sub">Add a sender id (e.g. SBIUPI, HDFCBK) to read SMS only from those senders. Empty list reads every bank-like SMS automatically.</div>
+        {(db.smsSenders || []).map((s) => (
+          <div key={s} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '4px 0' }}>
+            <span>{s}</span>
+            <button className="icon-btn" onClick={() => ctx.update((d) => ({ ...d, smsSenders: (d.smsSenders || []).filter((x) => x !== s) }))}>✕</button>
+          </div>
+        ))}
+        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <input className="input" style={{ flex: 1 }} placeholder="Add SMS sender (e.g. SBIUPI)" value={newSmsSender} onChange={(e) => setNewSmsSender(e.target.value)} />
+          <button className="btn-small" onClick={() => { const v = newSmsSender.trim().toUpperCase(); if (v && !(db.smsSenders || []).includes(v)) ctx.update((d) => ({ ...d, smsSenders: [...(d.smsSenders || []), v] })); setNewSmsSender(''); }}>Add</button>
         </div>
       </div>
       {msg && <div className="notice">{msg}</div>}

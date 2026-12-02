@@ -361,6 +361,14 @@ export function looksLikeBankSMS(body: string, sender: string): boolean {
   return /debited|credited|spent|withdrawn|deducted/.test(b) && /rs\.?|inr|₹/.test(b);
 }
 
+/** User-chosen SMS senders: an empty list keeps the auto-detect behaviour; a non-empty list reads only those sender ids (substring match, e.g. SBIUPI matches JK-SBIUPI-S). */
+export function smsSenderAllowed(sender: string, chosen: string[]): boolean {
+  const list = (chosen || []).map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3);
+  if (!list.length) return true;
+  const s = (sender || '').toLowerCase();
+  return list.some((x) => s.includes(x));
+}
+
 export function toReviewItem(p: ParsedTxn, source: 'sms' | 'email' | 'import', existing: Txn[], extra?: { time?: string; orig?: string; origFrom?: string }): ReviewItem {
   const duplicate = existing.some(
     (t) => t.date === p.date && Math.abs(t.amount - p.amount) < 0.01 && t.merchant.toLowerCase() === p.merchant.toLowerCase()

@@ -279,6 +279,7 @@ export function mergeBackup<D extends Record<string, any>>(cur: D, back: D): D {
     groups: bothOrBack('groups', (r) => r.id),
     loans: bothOrBack('loans', (r) => r.id),
     emailSenders: [...new Set([...(cur.emailSenders || []), ...(back.emailSenders || [])])],
+    smsSenders: [...new Set([...(cur.smsSenders || []), ...(back.smsSenders || [])])],
     allowedSenders: [...new Set([...(cur.allowedSenders || []), ...(back.allowedSenders || [])])],
     gmailAccounts: [...new Set([...(cur.gmailAccounts || []), ...(back.gmailAccounts || [])])],
     acctPrefs: { ...(cur.acctPrefs || {}), ...(back.acctPrefs || {}) },
