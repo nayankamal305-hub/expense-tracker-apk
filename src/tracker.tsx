@@ -5,6 +5,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { DB, Tracker } from './types';
 import { fmtINR, uid } from './store';
 import { useBack } from './extra';
+import { clampStartDay, addMonthKey, periodRange, periodOf, periodStats } from './trackerPeriod';
 
 const IDS_KEY = 'et_tracker_notif_ids';
 const native = () => Capacitor.isNativePlatform();
@@ -45,35 +46,28 @@ export function registerTrackerActions(update: (fn: (d: DB) => DB) => void) {
   });
 }
 
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const tm12 = (v: string) => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 function mark(t: Tracker, date: string, slot: number, v: 'y' | 'n' | null): Tracker {
   const row = [...(t.log[date] || [])]; while (row.length < t.times.length) row.push(null);
   row[slot] = v;
-  return { ...t, log: { ...t.log, [date]: row } };
+  // remember when it was marked, only for today's entry (a day filled in later would get a wrong time); older entries stay without a time
+  let at = t.at;
+  if (date === todayKey()) { const a = [...((t.at || {})[date] || [])]; while (a.length < t.times.length) a.push(null); a[slot] = v ? hhmm(new Date()) : null; at = { ...(t.at || {}), [date]: a }; }
+  return { ...t, log: { ...t.log, [date]: row }, ...(at ? { at } : {}) };
 }
 
 const curMonth = () => todayKey().slice(0, 7);
-function addMonth(m: string, k: number) { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function rangeLabel(d: string) { return new Date(d + 'T12:00:00').toLocaleString('en-IN', { day: 'numeric', month: 'short' }); }
 function monthName(m: string) { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' }); }
-
-function stats(t: Tracker, month: string) {
-  const [y, mo] = month.split('-').map(Number);
-  const n = new Date(y, mo, 0).getDate();
-  const start = t.start || '0000-00';
-  const days: { key: string; label: number; y: number; n: number; off: boolean }[] = [];
-  for (let i = 1; i <= n; i++) {
-    const key = `${month}-${String(i).padStart(2, '0')}`;
-    const row = t.log[key] || [];
-    days.push({ key, label: i, y: row.filter((x) => x === 'y').length, n: row.filter((x) => x === 'n').length, off: month < start || key > todayKey() });
-  }
-  const units = days.filter((d) => !(month < start)).reduce((a, d) => a + d.y, 0);
-  return { days, units, missedDays: days.filter((d) => d.y === 0 && d.n > 0).length, cost: units * (t.price || 0) };
-}
 
 export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void } }) {
   const { db, update } = ctx;
   const [form, setForm] = useState<Tracker | null>(null);
   const [sel, setSel] = useState<Record<string, string>>({});
   const [mon, setMon] = useState<Record<string, string>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [editDay, setEditDay] = useState<Record<string, string>>({});
   useBack(true, () => { if (form) setForm(null); else ctx.back(); });
   useEffect(() => { scheduleTrackers(db.trackers); /* eslint-disable-next-line */ }, [JSON.stringify(db.trackers.map((t) => [t.id, t.name, t.times]))]);
   const setT = (t: Tracker) => update((d) => ({ ...d, trackers: d.trackers.map((x) => (x.id === t.id ? t : x)) }));
@@ -90,6 +84,9 @@ export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
           <input className="input" inputMode="decimal" placeholder={`Price per time (optional, ${curSym()})`} value={form.price ? String(form.price) : ''} onChange={(e) => set({ price: parseFloat(e.target.value) || undefined })} />
           <div className="sub" style={{ marginTop: 8 }}>Start counting from</div>
           <input className="input" type="month" value={form.start || curMonth()} onChange={(e) => set({ start: e.target.value || curMonth() })} />
+          <div className="sub" style={{ marginTop: 8 }}>Month starts on day (1 to 28)</div>
+          <input className="input" type="number" inputMode="numeric" min={1} max={28} value={clampStartDay(form.startDay)} onChange={(e) => set({ startDay: clampStartDay(e.target.value) })} />
+          <div className="sub">1 = normal calendar month. With 5, a month runs 5th to 4th of the next month, and the count and bill follow that.</div>
           <div className="sub" style={{ marginTop: 8 }}>How many times a day?</div>
           <div className="seg">
             {[1, 2, 3].map((k) => (
@@ -120,10 +117,16 @@ export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       <div className="sub">Tiffin, milk, newspaper… Get a reminder, tap Yes or No, and check each month's count against the vendor's bill.</div>
       {db.trackers.length === 0 && <div className="empty">No trackers yet.</div>}
       {db.trackers.map((t) => {
-        const m = mon[t.id] || curMonth();
-        const s = stats(t, m);
+        const SD = clampStartDay(t.startDay);
+        const m = mon[t.id] || periodOf(todayKey(), SD);
+        const s = periodStats(t, m, todayKey());
+        const startKey = `${t.start || '0000-00'}-${String(SD).padStart(2, '0')}`;
+        const canPrev = periodRange(addMonthKey(m, -1), SD)[1] >= startKey;
+        const canNext = periodRange(m, SD)[1] < todayKey();
+        const title = SD === 1 ? monthName(m) : `${rangeLabel(s.from)} to ${rangeLabel(s.to)}`;
         const day = sel[t.id] || todayKey();
         const startM = t.start || curMonth();
+        const rowSlots = (k: string) => t.log[k] || [];
         const row = t.log[day] || [];
         return (
           <div key={t.id} className="card">
@@ -133,9 +136,9 @@ export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
             </div>
             <div className="sub">{t.times.length}× a day at {t.times.join(', ')}{t.price ? ` · ${fmtINR(t.price)} each` : ''}</div>
             <div className="period-nav">
-              <button disabled={m <= startM} style={{ opacity: m <= startM ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonth(m, -1) })}>‹</button>
-              <span>{monthName(m)}</span>
-              <button disabled={m >= curMonth()} style={{ opacity: m >= curMonth() ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonth(m, 1) })}>›</button>
+              <button disabled={!canPrev} style={{ opacity: !canPrev ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonthKey(m, -1) })}>‹</button>
+              <span>{title}</span>
+              <button disabled={!canNext} style={{ opacity: !canNext ? .35 : 1 }} onClick={() => setMon({ ...mon, [t.id]: addMonthKey(m, 1) })}>›</button>
             </div>
             <div className="cal-grid" style={{ gridTemplateColumns: 'repeat(10, 1fr)', margin: '10px 0 6px' }}>
               {s.days.map((d) => {
@@ -154,9 +157,38 @@ export function TrackerScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
             <div className="stat-row">
               <div><div className="stat-label">Taken</div><div className="stat-val">{s.units}{t.times.length > 1 ? ' times' : ' days'}</div></div>
               <div><div className="stat-label">Missed days</div><div className="stat-val">{s.missedDays}</div></div>
-              {t.price ? <div><div className="stat-label">Bill for {monthName(m).split(' ')[0]}</div><div className="stat-val" style={{ color: 'var(--accent)' }}>{fmtINR(s.cost)}</div></div> : null}
+              {t.price ? <div><div className="stat-label">Bill for {SD === 1 ? monthName(m).split(' ')[0] : title}</div><div className="stat-val" style={{ color: 'var(--accent)' }}>{fmtINR(s.cost)}</div></div> : null}
             </div>
             {t.price ? <div className="sub">{s.units} × {fmtINR(t.price)} = {fmtINR(s.cost)}. Compare with the vendor's bill. Counting starts from {monthName(startM)}.</div> : null}
+
+            <button className="btn-small" style={{ marginTop: 8, width: '100%' }} onClick={() => setOpen({ ...open, [t.id]: !open[t.id] })}>{open[t.id] ? '▾ Hide date-wise' : '▸ Date-wise'}</button>
+            {open[t.id] && (
+              <div style={{ marginTop: 6 }}>
+                {s.days.filter((d) => !d.off).length === 0 && <div className="sub">No days to show in this period yet.</div>}
+                {s.days.filter((d) => !d.off).map((d) => {
+                  const slots = rowSlots(d.key); const wd = new Date(d.key + 'T12:00:00').toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+                  const atRow = (t.at || {})[d.key] || [];
+                  const takenAt = t.times.map((tt, i) => (slots[i] === 'y' ? `${t.times.length > 1 ? tm12(tt) + ' slot: ' : ''}${atRow[i] ? 'at ' + tm12(atRow[i] as string) : 'time not saved'}` : '')).filter(Boolean);
+                  const status = d.y > 0 ? `Taken${t.times.length > 1 ? ` ${d.y}/${t.times.length}` : ''}` : d.n > 0 ? 'Missed' : 'Not marked';
+                  const ed = editDay[t.id] === d.key;
+                  return (
+                    <div key={d.key}>
+                      <div className="kv" style={{ cursor: 'pointer', padding: '6px 0' }} onClick={() => setEditDay({ ...editDay, [t.id]: ed ? '' : d.key })}>
+                        <span>{wd}</span>
+                        <span style={{ color: d.y > 0 ? 'var(--accent)' : d.n > 0 ? '#f58aa0' : 'var(--muted)', textAlign: 'right' }}>{status}{t.price && d.y > 0 ? ` · ${fmtINR(d.y * t.price)}` : ''}</span>
+                      </div>
+                      {d.y > 0 && <div className="sub" style={{ marginTop: -2, marginBottom: 4, fontSize: 11 }}>{takenAt.join(' · ')}</div>}
+                      {ed && t.times.map((tm, i) => (
+                        <div key={i} className="split-row"><span style={{ flex: 1 }}>{tm}</span>
+                          <button className="btn-small" style={slots[i] === 'y' ? { background: 'var(--accent)', color: 'var(--onaccent)' } : undefined} onClick={() => setT(mark(t, d.key, i, slots[i] === 'y' ? null : 'y'))}>✓ Yes</button>
+                          <button className="btn-small" style={slots[i] === 'n' ? { background: 'rgba(245,138,160,.6)' } : undefined} onClick={() => setT(mark(t, d.key, i, slots[i] === 'n' ? null : 'n'))}>✗ No</button></div>
+                      ))}
+                    </div>
+                  );
+                })}
+                <div className="kv" style={{ marginTop: 6, fontWeight: 700 }}><span>Total</span><span>{s.units}{t.times.length > 1 ? ' times' : ' days'}{t.price ? ` · ${fmtINR(s.cost)}` : ''}</span></div>
+              </div>
+            )}
           </div>
         );
       })}

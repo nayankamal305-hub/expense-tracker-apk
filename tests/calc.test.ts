@@ -12,6 +12,7 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
+import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -38,6 +39,21 @@ const u2 = 'Dear UPI user A/C X1234 credited by 500.00 on date 04Oct26 trf from 
 const u2p = parseBankSMS(u2);
 t('sbi upi credit parsed', !!u2p && u2p.kind === 'income' && u2p.amount === 500, JSON.stringify(u2p));
 eq('sbi upi credit payer and date', [u2p?.merchant, u2p?.date], ['Ramesh Kumar', '2026-10-04']);
+// tracker periods with a custom month start day
+eq('tracker day 1 is the calendar month', trPeriod('2026-02', 1), ['2026-02-01', '2026-02-28']);
+eq('tracker day 5 period crosses the year', trPeriod('2026-12', 5), ['2026-12-05', '2027-01-04']);
+eq('tracker day 28 period in february', trPeriod('2027-01', 28), ['2027-01-28', '2027-02-27']);
+eq('tracker periodOf before and after start day', [trPeriodOf('2026-12-04', 5), trPeriodOf('2026-12-05', 5), trPeriodOf('2026-12-04', 1)], ['2026-11', '2026-12', '2026-12']);
+eq('tracker start day clamp', [clampStartDay(0), clampStartDay(31), clampStartDay('7'), clampStartDay(undefined)], [1, 1, 7, 1]);
+{
+  const tk: any = { start: '2026-11', startDay: 5, price: 80, times: ['13:00', '20:00'], log: { '2026-11-04': ['y', 'y'], '2026-11-05': ['y', null], '2026-11-30': ['y', 'y'], '2026-12-04': ['y', 'n'], '2026-12-05': ['y', 'y'] } };
+  const a = trStats(tk, '2026-11', '2026-12-04');
+  eq('tracker period Nov 5 to Dec 4 counts', [a.from, a.to, a.days.length, a.units, a.cost], ['2026-11-05', '2026-12-04', 30, 4, 320]);
+  const b = trStats(tk, '2026-12', '2026-12-05');
+  eq('tracker new period starts on the 5th, later days stay off', [b.units, b.days.filter((d) => !d.off).length], [2, 1]);
+  const c = trStats({ ...tk, startDay: 1, start: '2026-11' }, '2026-11', '2026-12-04');
+  eq('tracker day 1 matches old calendar-month count', [c.days.length, c.units], [30, 5]);
+}
 // user-chosen SMS senders: empty list keeps auto behaviour, a non-empty list restricts to those ids
 t('sms sender filter empty allows all', smsSenderAllowed('JK-SBIUPI-S', []) && smsSenderAllowed('VM-RANDOM', []));
 t('sms sender filter matches chosen id', smsSenderAllowed('JK-SBIUPI-S', ['SBIUPI']) && smsSenderAllowed('AX-HDFCBK', ['sbiupi', 'hdfcbk']));

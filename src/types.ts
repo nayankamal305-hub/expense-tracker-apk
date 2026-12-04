@@ -14,8 +14,10 @@ export interface Tracker {
   name: string;
   price?: number; // per unit (one taken slot)
   start?: string; // YYYY-MM: counting begins this month
+  startDay?: number; // 1..28: the month runs from this day to the day before it next month (default 1)
   times: string[]; // 1 to 3 reminder times HH:MM
   log: Record<string, ('y' | 'n' | null)[]>; // date -> state per time slot
+  at?: Record<string, (string | null)[]>; // date -> HH:MM each slot was marked (only recorded from v1.9.67 on, today's entries only)
 }
 
 export interface SplitGroup {
