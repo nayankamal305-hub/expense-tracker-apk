@@ -12,6 +12,7 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
+import { allocateSplit, splitWeights, detectMode, allocPaise } from '../src/split';
 import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
@@ -406,6 +407,40 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('re-read of saved texts never undoes a transfer', reparseSaved(fixed.txns[0]).changed, false);
   setOwnNames([]);
 }
+// --- split allocation: Equal / Full / Ratio, always in whole paise
+{
+  const paise = (n: number) => Math.round(n * 100);
+  const e2 = allocateSplit(100, splitWeights('equal', 2, [1, 1], 1));
+  eq('split equal Rs100 / 2 friends', [e2.friends.map(paise), paise(e2.mine)], [[3333, 3333], 3334]);
+  const e3 = allocateSplit(100, splitWeights('equal', 3, [1, 1, 1], 1));
+  eq('split equal Rs100 / 3 friends', [e3.friends.map(paise), paise(e3.mine)], [[2500, 2500, 2500], 2500]);
+  const tiny = allocateSplit(0.02, splitWeights('equal', 3, [1, 1, 1], 1));
+  t('split 2 paise between 4 people: exact total, nothing negative', paise(tiny.mine) >= 0 && tiny.friends.every((x) => paise(x) >= 0) && paise(tiny.mine) + tiny.friends.reduce((a, x) => a + paise(x), 0) === 2, JSON.stringify([tiny.mine, tiny.friends]));
+  const r = allocateSplit(100, splitWeights('ratio', 2, [1, 1], 2));
+  eq('split ratio 2:1:1 on Rs100', [r.friends.map(paise), paise(r.mine)], [[2500, 2500], 5000]);
+  const r2 = allocateSplit(1000, splitWeights('ratio', 2, [1, 1], 1));
+  eq('split ratio 1:1:1 on Rs1000', [r2.friends.map(paise), paise(r2.mine)], [[33333, 33333], 33334]);
+  const f = allocateSplit(250, splitWeights('full', 1, [1], 1));
+  eq('split full Rs250 on one friend', [f.friends.map(paise), paise(f.mine)], [[25000], 0]);
+  let bad = '';
+  for (let cents = 1; cents <= 1000 && !bad; cents++) {
+    for (let n = 1; n <= 9 && !bad; n++) {
+      const ws = [splitWeights('equal', n, [], 1), splitWeights('ratio', n, Array.from({ length: n }, (_, i) => (i % 3) + 1), 2), splitWeights('full', n, [], 1)];
+      for (const w of ws) {
+        const a = allocateSplit(cents / 100, w);
+        const all = [paise(a.mine), ...a.friends.map(paise)];
+        if (all.some((x) => x < 0) || all.reduce((x, y) => x + y, 0) !== cents || all.some((x) => x > cents)) { bad = `${cents}p / ${n} friends / ${w.join(':')} = ${all.join(',')}`; break; }
+      }
+    }
+  }
+  t('split sweep 1 paise..Rs10 x 1..9 friends (equal, ratio, full): exact total, no negative, no share above the amount', bad === '', bad);
+  eq('detect saved split mode: equal', detectMode([{ share: 25 }, { share: 25 }, { share: 25 }], 100), 'equal');
+  eq('detect saved split mode: full', detectMode([{ share: 250 }], 250), 'full');
+  eq('detect saved split mode: custom', detectMode([{ share: 50 }, { share: 25 }, { share: 25 }], 100), 'custom');
+  eq('detect saved split mode: 50/50 is equal', detectMode([{ share: 50 }], 100), 'equal');
+  eq('allocPaise: zero weights never divide by zero', allocPaise(1000, [0, 0]), [0, 0]);
+}
+
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 })();

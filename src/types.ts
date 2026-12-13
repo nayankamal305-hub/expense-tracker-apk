@@ -40,6 +40,9 @@ export interface Txn {
   note?: string;
   location?: string;
   splits?: SplitShare[];
+  splitMode?: 'equal' | 'full' | 'ratio' | 'custom'; // how the split was made, so reopening it shows the same mode
+  splitParts?: number[]; // ratio parts per friend, same order as splits
+  splitYou?: number; // your ratio parts
   grp?: string; // cloud group id this split belongs to
   receipt?: string; // data URL (small, downscaled)
   time?: string; // HH:MM (24h) exact time

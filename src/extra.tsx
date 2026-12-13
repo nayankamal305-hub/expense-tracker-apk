@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
@@ -10,6 +10,8 @@ import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
 import { Thumb, ReceiptViewer } from './receiptsScreen';
+import { allocateSplit, detectMode, splitWeights } from './split';
+import type { SplitMode } from './split';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
@@ -162,42 +164,96 @@ function ContactPicker({ chosen, max, onDone, close }: { chosen: string[]; max: 
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function SplitEditor({ db, update, amount, splits, setSplits, setGrp }: { setGrp?: (g: string | undefined) => void; db: DB; update: (fn: (d: DB) => DB) => void; amount: number; splits: SplitShare[]; setSplits: (s: SplitShare[]) => void }) {
+export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mode0, parts0, you0, onSplitMode }: { setGrp?: (g: string | undefined) => void; db: DB; update: (fn: (d: DB) => DB) => void; amount: number; splits: SplitShare[]; setSplits: (s: SplitShare[]) => void; mode0?: SplitMode; parts0?: number[]; you0?: number; onSplitMode?: (m: SplitMode, parts: number[], you: number) => void }) {
   const [picker, setPicker] = useState(false);
   const [name, setName] = useState('');
-  const [custom, setCustom] = useState(false);
+  const [mode, setMode] = useState<SplitMode>(() => mode0 || detectMode(splits, amount));
+  const [parts, setParts] = useState<number[]>(() => splits.map((_, i) => parts0?.[i] ?? 1));
+  const [youParts, setYouParts] = useState(you0 ?? 1);
+  const opened = useRef(true);
   const people = splits.length + 1; // you + others
   const MAX_OTHERS = 9; // groups of 2 to 10 people including you
 
-  function equalize(list: SplitShare[]): SplitShare[] {
-    if (list.length === 0) return list;
-    const each = round2(amount / (list.length + 1));
-    return list.map((s) => ({ ...s, share: each }));
+  // remember the mode and ratio parts on the transaction, so reopening it shows the same thing
+  useEffect(() => { onSplitMode?.(mode, parts, youParts); /* eslint-disable-next-line */ }, [mode, parts, youParts]);
+
+  // people added or removed: keep the ratio parts list the same length
+  useEffect(() => { setParts((p) => (p.length === splits.length ? p : splits.map((_, i) => p[i] ?? 1))); }, [splits.length]);
+
+  function apply(list: SplitShare[], m: SplitMode, ps: number[], you = youParts): SplitShare[] {
+    if (m === 'custom' || list.length === 0) return list;
+    const { friends } = allocateSplit(amount, splitWeights(m, list.length, ps, you));
+    return list.map((s, i) => ({ ...s, share: friends[i] ?? 0 }));
   }
-  useEffect(() => { if (!custom && splits.length) setSplits(equalize(splits)); /* eslint-disable-next-line */ }, [amount]);
+
+  // the amount changed while the sheet is open: equal / full / ratio follow it, custom amounts stay as typed
+  useEffect(() => {
+    if (opened.current) { opened.current = false; return; } // opening a saved split never recalculates it
+    if (mode === 'custom' || splits.length === 0) return;
+    setSplits(apply(splits, mode, parts));
+    // eslint-disable-next-line
+  }, [amount]);
+
+  function pickMode(m: SplitMode) {
+    if (m === 'full' && splits.length !== 1) return; // full needs exactly one friend
+    if (m === 'ratio' && mode === 'custom') {
+      const ps = splits.map(() => 1);
+      setParts(ps); setYouParts(1); setMode('ratio'); setSplits(apply(splits, 'ratio', ps, 1));
+      return;
+    }
+    setMode(m);
+    setSplits(apply(splits, m, parts));
+  }
 
   function addPeople(c: { name: string; phone?: string }[]) {
     const have = new Set(splits.map((s) => s.name));
     const add = c.filter((x) => !have.has(x.name)).slice(0, MAX_OTHERS - splits.length).map((x) => ({ name: x.name, phone: x.phone, share: 0, settled: false, pub: splits.some((s) => s.pub) }));
     const next = [...splits, ...add];
-    setSplits(custom ? next : equalize(next));
+    const ps = [...parts, ...add.map(() => 1)];
+    const m: SplitMode = mode === 'full' && next.length > 1 ? 'equal' : mode;
+    setParts(ps); setMode(m);
+    setSplits(m === 'custom' ? next : apply(next, m, ps));
   }
-  const others = splits.reduce((a, s) => a + s.share, 0);
+
+  function removeAt(i: number) {
+    const next = splits.filter((_, j) => j !== i);
+    const ps = parts.filter((_, j) => j !== i);
+    setParts(ps);
+    setSplits(mode === 'custom' ? next : apply(next, mode, ps));
+  }
+
+  function setPart(i: number, v: number) {
+    const ps = parts.map((x, j) => (j === i ? Math.min(99, Math.max(1, Math.round(v) || 1)) : x));
+    setParts(ps);
+    setSplits(apply(splits, 'ratio', ps));
+  }
+
+  function setYou(v: number) {
+    const y = Math.min(99, Math.max(1, Math.round(v) || 1));
+    setYouParts(y);
+    setSplits(apply(splits, 'ratio', parts, y));
+  }
+
+  const others = round2(splits.reduce((a, s) => a + s.share, 0));
   const mine = round2(amount - others);
   return (
     <div className="card" style={{ margin: '8px 0' }}>
       <div className="card-title">👥 Split with friends · {people} {people === 1 ? 'person' : 'people'} (max 10)</div>
       {db.groups.length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>
-          {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => { setSplits(equalize(g.members.slice(0, MAX_OTHERS).map((m) => ({ name: m.name, phone: m.phone, share: 0, settled: false, pub: !!g.cloud })))); setGrp?.(g.cloud?.gid); setCustom(false); }}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
+          {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => { const list = g.members.slice(0, MAX_OTHERS).map((m) => ({ name: m.name, phone: m.phone, share: 0, settled: false, pub: !!g.cloud })); const ps = list.map(() => 1); setParts(ps); setYouParts(1); setMode('equal'); setSplits(apply(list, 'equal', ps)); setGrp?.(g.cloud?.gid); }}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
         </div>
       )}
       {splits.length > 0 && (
         <div className="seg" style={{ margin: '6px 0' }}>
-          <button className={!custom ? 'seg-on' : ''} onClick={() => { setCustom(false); setSplits(equalize(splits)); }}>Equal</button>
-          <button className={custom ? 'seg-on' : ''} onClick={() => setCustom(true)}>Custom amounts</button>
+          <button className={mode === 'equal' ? 'seg-on' : ''} onClick={() => pickMode('equal')}>Equal</button>
+          {splits.length === 1 && <button className={mode === 'full' ? 'seg-on' : ''} onClick={() => pickMode('full')}>Full</button>}
+          <button className={mode === 'ratio' ? 'seg-on' : ''} onClick={() => pickMode('ratio')}>Ratio</button>
+          <button className={mode === 'custom' ? 'seg-on' : ''} onClick={() => pickMode('custom')}>Custom</button>
         </div>
       )}
+      {mode === 'full' && splits.length === 1 && <div className="sub">Full: the whole {fmtINR(amount)} is {splits[0].name}'s, your share {fmtINR(0)}.</div>}
+      {mode === 'ratio' && splits.length > 0 && <div className="sub">Ratio: type parts, 2:1:1 splits {fmtINR(amount)} as {fmtINR(amount / 2)} / {fmtINR(amount / 4)} / {fmtINR(amount / 4)}. You are counted too.</div>}
       {splits.length > 0 && (
         <div style={{ margin: '6px 0' }}>
           <div className="seg" style={{ margin: '6px 0' }}>
@@ -210,12 +266,23 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp }: {
       {splits.map((s, i) => (
         <div key={i} className="split-row">
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</span>
-          {custom ? (
+          {mode === 'ratio' && (
+            <input className="input" style={{ width: 46, margin: 0, textAlign: 'center', padding: '4px 2px' }} inputMode="numeric" value={String(parts[i] ?? 1)} onChange={(e) => setPart(i, parseInt(e.target.value.replace(/[^0-9]/g, '') || '1', 10))} />
+          )}
+          {mode === 'custom' ? (
             <input className="input" style={{ width: 84, margin: 0 }} inputMode="decimal" value={String(s.share)} onChange={(e) => setSplits(splits.map((x, j) => (j === i ? { ...x, share: parseFloat(e.target.value) || 0 } : x)))} />
           ) : <b>{fmtINR(s.share)}</b>}
-          <button className="icon-btn" onClick={() => { const n = splits.filter((_, j) => j !== i); setSplits(custom ? n : equalize(n)); }}>✕</button>
+          <button className="icon-btn" onClick={() => removeAt(i)}>✕</button>
         </div>
       ))}
+      {mode === 'ratio' && splits.length > 0 && (
+        <div className="split-row">
+          <span style={{ flex: 1, minWidth: 0 }}>You</span>
+          <input className="input" style={{ width: 46, margin: 0, textAlign: 'center', padding: '4px 2px' }} inputMode="numeric" value={String(youParts)} onChange={(e) => setYou(parseInt(e.target.value.replace(/[^0-9]/g, '') || '1', 10))} />
+          <b>{fmtINR(mine)}</b>
+          <span style={{ width: 28 }} />
+        </div>
+      )}
       {splits.length > 0 && <div className="sub">Your share {fmtINR(mine)} · others owe you {fmtINR(others)}{mine < 0 ? ' (custom shares are more than the total)' : ''}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
         <button className="btn-small" disabled={splits.length >= MAX_OTHERS} onClick={() => setPicker(true)}>📇 Pick from contacts</button>
@@ -232,7 +299,6 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp }: {
     </div>
   );
 }
-
 
 /* ---------- Public splits: running dues + prefilled WhatsApp message ---------- */
 export function duesFor(db: DB, name: string, onlyPublic: boolean) {

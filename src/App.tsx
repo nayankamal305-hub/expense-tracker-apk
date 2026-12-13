@@ -41,6 +41,7 @@ import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
+import { allocateSplit } from './split';
 import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync, SmsInbox } from './autosync';
 import { drainBills, addBills, reconcileBills } from './bills';
@@ -340,9 +341,10 @@ export default function App() {
       try { const c = await shareGroup(g); g = { ...g, cloud: c }; const gg = g; update((d) => ({ ...d, groups: d.groups.map((x) => (x.id === gg.id ? gg : x)) })); }
       catch { note = 'Could not put the group online (check internet / Google sign-in). Split saved on this phone.'; }
     }
-    const mem = g.members.slice(0, 9); const each = Math.round((t.amount / (mem.length + 1)) * 100) / 100;
+    const mem = g.members.slice(0, 9);
+    const { friends } = allocateSplit(t.amount, [1, ...mem.map(() => 1)]);
     const pub = !!g.cloud || mem.some((m) => phone10(m.phone).length === 10);
-    const nt: Txn = { ...t, splits: mem.map((m) => ({ name: m.name, phone: m.phone, share: each, settled: false, pub })), grp: g.cloud?.gid };
+    const nt: Txn = { ...t, splits: mem.map((m, i) => ({ name: m.name, phone: m.phone, share: friends[i] ?? 0, settled: false, pub })), grp: g.cloud?.gid };
     update((d) => ({ ...d, txns: d.txns.map((x) => (x.id === t.id ? nt : x)) }));
     if (g.cloud) { const gg = g; pushTxn({ ...db, groups: db.groups.some((x) => x.id === gg.id) ? db.groups.map((x) => (x.id === gg.id ? gg : x)) : [...db.groups, gg] }, nt); }
     setDetail(null);
@@ -446,6 +448,9 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
   const [location, setLocation] = useState(editing?.location || '');
   const [locBusy, setLocBusy] = useState(false);
   const [splits, setSplits] = useState<SplitShare[]>(editing?.splits || []);
+  const [splitMode, setSplitMode] = useState<'equal' | 'full' | 'ratio' | 'custom' | undefined>(editing?.splitMode);
+  const [splitParts, setSplitParts] = useState<number[] | undefined>(editing?.splitParts);
+  const [splitYou, setSplitYou] = useState<number | undefined>(editing?.splitYou);
   const [grp, setGrp] = useState<string | undefined>(editing?.grp);
   const [receipt, setReceipt] = useState<string | undefined>(editing?.receipt);
   const [viewR, setViewR] = useState(false);
@@ -498,6 +503,9 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
       note: note.trim() || undefined,
       location: location.trim() || undefined,
       splits: splits.length > 0 ? splits : undefined,
+      splitMode: splits.length > 0 ? splitMode : undefined,
+      splitParts: splits.length > 0 ? splitParts : undefined,
+      splitYou: splits.length > 0 ? splitYou : undefined,
       grp: splits.length > 0 ? grp : undefined,
       receipt,
       time: editing?.time || prefill?.time || timeOf(Date.now()),
@@ -555,7 +563,7 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
         </div>
         <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
 
-        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[^\d.]/g, '')) || 0} splits={splits} setSplits={setSplits} setGrp={setGrp} />
+        <SplitEditor db={db} update={update} amount={parseFloat(amount.replace(/[^\d.]/g, '')) || 0} splits={splits} setSplits={setSplits} setGrp={setGrp} mode0={splitMode} parts0={splitParts} you0={splitYou} onSplitMode={(m, ps, y) => { setSplitMode(m); setSplitParts(ps); setSplitYou(y); }} />
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn-small" onClick={attachReceipt}>🧾 {receipt ? 'Change receipt photo' : 'Add receipt photo'}</button>
