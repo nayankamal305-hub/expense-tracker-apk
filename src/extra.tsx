@@ -11,6 +11,7 @@ import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
 import { Thumb, ReceiptViewer } from './receiptsScreen';
 import { allocateSplit, detectMode, splitWeights } from './split';
+import { formatMoney } from './currency';
 import type { SplitMode } from './split';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
@@ -183,7 +184,8 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
   function apply(list: SplitShare[], m: SplitMode, ps: number[], you = youParts): SplitShare[] {
     if (m === 'custom' || list.length === 0) return list;
     const { friends } = allocateSplit(amount, splitWeights(m, list.length, ps, you));
-    return list.map((s, i) => ({ ...s, share: friends[i] ?? 0 }));
+    // a settled share that the user deliberately changes is no longer settled
+    return list.map((s, i) => { const share = friends[i] ?? 0; const changed = Math.round(share * 100) !== Math.round(s.share * 100); return { ...s, share, settled: changed ? false : s.settled }; });
   }
 
   // the amount changed while the sheet is open: equal / full / ratio follow it, custom amounts stay as typed
@@ -234,6 +236,8 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
     setSplits(apply(splits, 'ratio', parts, y));
   }
 
+  // split amounts show paise whenever they are not whole rupees, so 33.33 never reads as 33
+  const fmtSplit = (n: number) => formatMoney(n, undefined, Math.round(Math.abs(n) * 100) % 100 !== 0);
   const others = round2(splits.reduce((a, s) => a + s.share, 0));
   const mine = round2(amount - others);
   return (
@@ -252,8 +256,8 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
           <button className={mode === 'custom' ? 'seg-on' : ''} onClick={() => pickMode('custom')}>Custom</button>
         </div>
       )}
-      {mode === 'full' && splits.length === 1 && <div className="sub">Full: the whole {fmtINR(amount)} is {splits[0].name}'s, your share {fmtINR(0)}.</div>}
-      {mode === 'ratio' && splits.length > 0 && <div className="sub">Ratio: type parts, 2:1:1 splits {fmtINR(amount)} as {fmtINR(amount / 2)} / {fmtINR(amount / 4)} / {fmtINR(amount / 4)}. You are counted too.</div>}
+      {mode === 'full' && splits.length === 1 && <div className="sub">Full: the whole {fmtSplit(amount)} is {splits[0].name}'s, your share {fmtSplit(0)}.</div>}
+      {mode === 'ratio' && splits.length > 0 && <div className="sub">Ratio: type parts, 2:1:1 splits {fmtSplit(amount)} as {fmtSplit(amount / 2)} / {fmtSplit(amount / 4)} / {fmtSplit(amount / 4)}. You are counted too.</div>}
       {splits.length > 0 && (
         <div style={{ margin: '6px 0' }}>
           <div className="seg" style={{ margin: '6px 0' }}>
@@ -271,7 +275,7 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
           )}
           {mode === 'custom' ? (
             <input className="input" style={{ width: 84, margin: 0 }} inputMode="decimal" value={String(s.share)} onChange={(e) => setSplits(splits.map((x, j) => (j === i ? { ...x, share: parseFloat(e.target.value) || 0 } : x)))} />
-          ) : <b>{fmtINR(s.share)}</b>}
+          ) : <b>{fmtSplit(s.share)}</b>}
           <button className="icon-btn" onClick={() => removeAt(i)}>✕</button>
         </div>
       ))}
@@ -279,11 +283,11 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
         <div className="split-row">
           <span style={{ flex: 1, minWidth: 0 }}>You</span>
           <input className="input" style={{ width: 46, margin: 0, textAlign: 'center', padding: '4px 2px' }} inputMode="numeric" value={String(youParts)} onChange={(e) => setYou(parseInt(e.target.value.replace(/[^0-9]/g, '') || '1', 10))} />
-          <b>{fmtINR(mine)}</b>
+          <b>{fmtSplit(mine)}</b>
           <span style={{ width: 28 }} />
         </div>
       )}
-      {splits.length > 0 && <div className="sub">Your share {fmtINR(mine)} · others owe you {fmtINR(others)}{mine < 0 ? ' (custom shares are more than the total)' : ''}</div>}
+      {splits.length > 0 && <div className="sub">Your share {fmtSplit(mine)} · others owe you {fmtSplit(others)}{mine < 0 ? ' (custom shares are more than the total)' : ''}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
         <button className="btn-small" disabled={splits.length >= MAX_OTHERS} onClick={() => setPicker(true)}>📇 Pick from contacts</button>
         {splits.length >= 1 && <button className="btn-small" onClick={() => {

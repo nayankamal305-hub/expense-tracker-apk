@@ -50,10 +50,10 @@ export function setCurrency(code: string) {
   window.dispatchEvent(new Event('et-currency'));
 }
 /** Format an amount in the chosen app currency. INR keeps the Indian digit grouping. */
-export function formatMoney(n: number, code = current): string {
+export function formatMoney(n: number, code = current, forceDec = false): string {
   const neg = n < 0;
   if (code === 'INR') {
-    const dec = getSettings().decimals;
+    const dec = forceDec || getSettings().decimals;
     const paise = Math.round(Math.abs(n) * 100);
     const abs = dec ? Math.floor(paise / 100) : Math.round(Math.abs(n));
     const s = String(abs);
@@ -64,7 +64,8 @@ export function formatMoney(n: number, code = current): string {
   }
   const c = curInfo(code);
   const abs = Math.abs(n);
-  const digits = code === 'JPY' || code === 'KRW' || code === 'VND' || code === 'IDR' ? 0 : abs >= 1000 ? 0 : 2;
+  let digits = code === 'JPY' || code === 'KRW' || code === 'VND' || code === 'IDR' ? 0 : abs >= 1000 ? 0 : 2;
+  if (forceDec && Math.round(abs * 100) % 100 !== 0) digits = 2;
   let body: string;
   try { body = new Intl.NumberFormat(c.locale, { minimumFractionDigits: digits === 2 && Math.round(abs * 100) % 100 === 0 ? 0 : digits, maximumFractionDigits: digits }).format(abs); } catch { body = abs.toFixed(digits); }
   const sym = c.sym.length > 2 ? c.sym + ' ' : c.sym;
