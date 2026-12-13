@@ -184,8 +184,7 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
   function apply(list: SplitShare[], m: SplitMode, ps: number[], you = youParts): SplitShare[] {
     if (m === 'custom' || list.length === 0) return list;
     const { friends } = allocateSplit(amount, splitWeights(m, list.length, ps, you));
-    // a settled share that the user deliberately changes is no longer settled
-    return list.map((s, i) => { const share = friends[i] ?? 0; const changed = Math.round(share * 100) !== Math.round(s.share * 100); return { ...s, share, settled: changed ? false : s.settled }; });
+    return list.map((s, i) => ({ ...s, share: friends[i] ?? 0 }));
   }
 
   // the amount changed while the sheet is open: equal / full / ratio follow it, custom amounts stay as typed

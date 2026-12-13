@@ -44,3 +44,19 @@ export function detectMode(splits: Pick<SplitShare, 'share'>[], amount: number):
   const eq = allocateSplit(amount, [1, ...splits.map(() => 1)]).friends;
   return splits.every((s, i) => Math.round(s.share * 100) === Math.round((eq[i] ?? 0) * 100)) ? 'equal' : 'custom';
 }
+
+// A split edit must never change or drop a share that is already marked settled: the amount
+// that was paid would be lost. Returns a sentence for the user, or null when the edit is safe.
+export function settledConflict(
+  before: Pick<SplitShare, 'name' | 'phone' | 'share' | 'settled'>[] | undefined,
+  after: Pick<SplitShare, 'name' | 'phone' | 'share' | 'settled'>[],
+  money: (n: number) => string,
+): string | null {
+  for (const o of before || []) {
+    if (!o.settled) continue;
+    const n = after.find((x) => x.name === o.name && (x.phone || '') === (o.phone || ''));
+    if (!n) return `${o.name} is marked settled (${money(o.share)}). Removing that person would lose the amount already paid, so this change is not saved.`;
+    if (Math.round(n.share * 100) !== Math.round(o.share * 100)) return `${o.name} is marked settled at ${money(o.share)}. This change makes it ${money(n.share)}, and the amount already paid would be lost, so it is not saved.`;
+  }
+  return null;
+}

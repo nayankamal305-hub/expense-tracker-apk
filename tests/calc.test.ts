@@ -12,7 +12,7 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
-import { allocateSplit, splitWeights, detectMode, allocPaise } from '../src/split';
+import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict } from '../src/split';
 import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
@@ -439,6 +439,19 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('detect saved split mode: custom', detectMode([{ share: 50 }, { share: 25 }, { share: 25 }], 100), 'custom');
   eq('detect saved split mode: 50/50 is equal', detectMode([{ share: 50 }], 100), 'equal');
   eq('allocPaise: zero weights never divide by zero', allocPaise(1000, [0, 0]), [0, 0]);
+}
+
+// --- settled shares: an edit must never change or drop money already paid
+{
+  const m = (n: number) => 'Rs' + n.toFixed(2);
+  const before = [{ name: 'Ravi', phone: '', share: 50, settled: true }, { name: 'Priya', phone: '', share: 25, settled: false }];
+  t('settled guard: unchanged split is allowed', settledConflict(before, before.map((x) => ({ ...x })), m) === null, String(settledConflict(before, before.map((x) => ({ ...x })), m)));
+  t('settled guard: changing a settled amount is blocked', (settledConflict(before, [{ name: 'Ravi', phone: '', share: 60, settled: true }, { name: 'Priya', phone: '', share: 20, settled: false }], m) || '').includes('Ravi'), 'not blocked');
+  t('settled guard: removing a settled person is blocked', (settledConflict(before, [{ name: 'Priya', phone: '', share: 25, settled: false }], m) || '').includes('Ravi'), 'not blocked');
+  t('settled guard: changing an unsettled amount is allowed', settledConflict(before, [{ name: 'Ravi', phone: '', share: 50, settled: true }, { name: 'Priya', phone: '', share: 30, settled: false }], m) === null, 'blocked');
+  t('settled guard: adding a person is allowed', settledConflict(before, [...before, { name: 'Asha', phone: '', share: 10, settled: false }], m) === null, 'blocked');
+  t('settled guard: an old split with no settled shares is always editable', settledConflict([{ name: 'Ravi', phone: '', share: 50, settled: false }], [{ name: 'Ravi', phone: '', share: 70, settled: false }], m) === null, 'blocked');
+  t('settled guard: nothing stored yet, nothing to block', settledConflict(undefined, [{ name: 'Ravi', phone: '', share: 50, settled: true }], m) === null, 'blocked');
 }
 
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);

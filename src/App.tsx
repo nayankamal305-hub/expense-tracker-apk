@@ -41,7 +41,7 @@ import { TrackerScreen, registerTrackerActions } from './tracker';
 import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
-import { allocateSplit } from './split';
+import { allocateSplit, settledConflict } from './split';
 import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync, SmsInbox } from './autosync';
 import { drainBills, addBills, reconcileBills } from './bills';
@@ -493,6 +493,8 @@ function AddSheet({ db, update, prefill, editing, close, onPublic, onCat, onRena
     const n = parseFloat(amount.replace(/[^\d.]/g, ''));
     if (isNaN(n) || n <= 0) { setMsg('Enter a valid amount.'); return; }
     if (!merchant.trim()) { setMsg('Enter the shop / merchant name.'); return; }
+    const settledBlock = settledConflict(editing?.splits, splits, fmtINR);
+    if (settledBlock) { setMsg(settledBlock); return; }
     const txn: Txn = {
       id: editing?.id || uid(),
       kind,
