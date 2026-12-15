@@ -18,6 +18,13 @@ export interface Tracker {
   times: string[]; // 1 to 3 reminder times HH:MM
   log: Record<string, ('y' | 'n' | null)[]>; // date -> state per time slot
   at?: Record<string, (string | null)[]>; // date -> HH:MM each slot was marked (only recorded from v1.9.67 on, today's entries only)
+  pause?: TrackerPause[]; // stretches when the tracker was paused: no reminder, not counted, shown as Paused
+}
+
+/** A paused stretch of a tracker. to = null means paused until the user resumes it. */
+export interface TrackerPause {
+  from: string; // YYYY-MM-DD, first paused day
+  to: string | null; // YYYY-MM-DD, last paused day (inclusive), or null while it is still paused
 }
 
 export interface SplitGroup {

@@ -13,7 +13,7 @@ import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
 import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict } from '../src/split';
-import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay } from '../src/trackerPeriod';
+import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay, isPausedOn } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
 let pass = 0, fail = 0;
@@ -55,6 +55,29 @@ eq('tracker start day clamp', [clampStartDay(0), clampStartDay(31), clampStartDa
   const c = trStats({ ...tk, startDay: 1, start: '2026-11' }, '2026-11', '2026-12-04');
   eq('tracker day 1 matches old calendar-month count', [c.days.length, c.units], [30, 5]);
 }
+// --- tracker pause: a stretch away from home (tiffin not taken, no reminder, nothing charged)
+{
+  const tk: any = { start: '2026-12', startDay: 1, price: 100, times: ['13:00', '20:00'], log: { '2026-12-01': ['y', 'y'], '2026-12-02': ['n', 'n'], '2026-12-03': ['y', null], '2026-12-05': ['y', 'y'], '2026-12-08': ['y', null] }, pause: [{ from: '2026-12-03', to: '2026-12-09' }] };
+  const s = trStats(tk, '2026-12', '2026-12-10');
+  eq('pause: taken days stay taken, marked days inside the pause still count', [s.units, s.cost], [6, 600]);
+  eq('pause: only unmarked days inside the stretch are paused', s.pausedDays, 4);
+  eq('pause: missed days unchanged', s.missedDays, 1);
+  eq('pause: a paused day is neither missed nor not-marked', s.days.find((d) => d.key === '2026-12-04')!.paused, true);
+  eq('pause: days outside the stretch are not paused', [s.days.find((d) => d.key === '2026-12-02')!.paused, s.days.find((d) => d.key === '2026-12-10')!.paused], [false, false]);
+}
+{
+  const away: any = { start: '2026-12', startDay: 1, price: 80, times: ['13:00'], log: { '2026-12-01': ['y'] }, pause: [{ from: '2026-12-02', to: '2026-12-31' }] };
+  const s2 = trStats(away, '2026-12', '2026-12-31');
+  eq('pause: a whole month away keeps only the days actually taken', [s2.units, s2.cost, s2.pausedDays, s2.missedDays], [1, 80, 30, 0]);
+}
+{
+  const back: any = { start: '2026-12', startDay: 1, price: 80, times: ['13:00'], log: {}, pause: [{ from: '2026-12-10', to: '2026-12-13' }] };
+  const s3 = trStats(back, '2026-12', '2026-12-14');
+  eq('pause: the day after the pause counts again', [s3.pausedDays, s3.days.find((d) => d.key === '2026-12-14')!.paused], [4, false]);
+}
+t('pause: stretch boundaries are inclusive', !isPausedOn([{ from: '2026-12-03', to: '2026-12-09' }], '2026-12-02') && isPausedOn([{ from: '2026-12-03', to: '2026-12-09' }], '2026-12-03') && isPausedOn([{ from: '2026-12-03', to: '2026-12-09' }], '2026-12-09') && !isPausedOn([{ from: '2026-12-03', to: '2026-12-09' }], '2026-12-10'));
+t('pause: open ended stays paused until resumed', isPausedOn([{ from: '2026-12-20', to: null }], '2027-03-01') && !isPausedOn([{ from: '2026-12-20', to: null }], '2026-12-19'));
+t('pause: no pause field means nothing paused', !isPausedOn(undefined, '2026-12-05') && !isPausedOn([], '2026-12-05'));
 // user-chosen SMS senders: empty list keeps auto behaviour, a non-empty list restricts to those ids
 t('sms sender filter empty allows all', smsSenderAllowed('JK-SBIUPI-S', []) && smsSenderAllowed('VM-RANDOM', []));
 t('sms sender filter matches chosen id', smsSenderAllowed('JK-SBIUPI-S', ['SBIUPI']) && smsSenderAllowed('AX-HDFCBK', ['sbiupi', 'hdfcbk']));
