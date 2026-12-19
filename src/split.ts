@@ -34,6 +34,24 @@ export function splitWeights(mode: SplitMode, friends: number, parts: number[], 
   return [1, ...Array.from({ length: friends }, () => 1)];
 }
 
+/** What the split setup saves: the mode that was chosen, each friend's part, and the ratio parts. */
+export interface SplitChoice {
+  mode: SplitMode;
+  shares: number[]; // one per friend, in the order they were picked
+  parts: number[]; // ratio parts per friend (ratio mode only)
+  you: number; // your ratio part (ratio mode only)
+}
+
+/** The parts for a set of friends in one mode: exactly what the split setup shows and what gets saved. */
+export function setupShares(amount: number, mode: SplitMode, friends: number, parts: number[], youParts: number, custom?: number[]): { shares: number[]; mine: number } {
+  if (mode === 'custom') {
+    const shares = Array.from({ length: friends }, (_, i) => Math.max(0, Math.round((custom?.[i] || 0) * 100) / 100));
+    return { shares, mine: Math.round((amount - shares.reduce((a, b) => a + b, 0)) * 100) / 100 };
+  }
+  const { friends: shares, mine } = allocateSplit(amount, splitWeights(mode, friends, parts, youParts));
+  return { shares, mine };
+}
+
 // Which mode a saved split was made in: full when one friend carries the whole amount,
 // equal when every share matches an equal split, otherwise custom. Opening a split only
 // reads this - nothing is recalculated.

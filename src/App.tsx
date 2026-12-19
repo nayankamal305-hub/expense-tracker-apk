@@ -42,6 +42,7 @@ import { SharedScreen } from './shared';
 import { pushTxn, dropTxn, shareGroup, phone10 } from './cloud';
 import { TxnDetail, WaSheet, SplitEditor, FriendsScreen, GoogleScreen, handleBack, useBack } from './extra';
 import { allocateSplit, settledConflict } from './split';
+import type { SplitChoice } from './split';
 import { formatMoney } from './currency';
 import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenState, backupToDrive, ensureLoginToken, pushBackgroundConfig } from './google';
 import { autoSync, SmsInbox } from './autosync';
@@ -335,7 +336,7 @@ export default function App() {
   };
 
 
-  async function doSplit(t0: Txn, g0: SplitGroup) {
+  async function doSplit(t0: Txn, g0: SplitGroup, pick?: SplitChoice) {
     const t = db.txns.find((x) => x.id === t0.id) || t0;
     let g = g0; let note = '';
     if (!g.cloud && g.members.some((m) => phone10(m.phone).length === 10)) {
@@ -343,9 +344,11 @@ export default function App() {
       catch { note = 'Could not put the group online (check internet / Google sign-in). Split saved on this phone.'; }
     }
     const mem = g.members.slice(0, 9);
+    // the shares chosen in the split setup win; without a choice the bill is split equally as before
     const { friends } = allocateSplit(t.amount, [1, ...mem.map(() => 1)]);
+    const shares = pick && pick.shares.length === mem.length ? pick.shares.map((n) => Math.round((isFinite(n) ? n : 0) * 100) / 100) : friends;
     const pub = !!g.cloud || mem.some((m) => phone10(m.phone).length === 10);
-    const nt: Txn = { ...t, splits: mem.map((m, i) => ({ name: m.name, phone: m.phone, share: friends[i] ?? 0, settled: false, pub })), grp: g.cloud?.gid };
+    const nt: Txn = { ...t, splits: mem.map((m, i) => ({ name: m.name, phone: m.phone, share: shares[i] ?? 0, settled: false, pub })), splitMode: pick?.mode, splitParts: pick?.mode === 'ratio' ? pick.parts : undefined, splitYou: pick?.mode === 'ratio' ? pick.you : undefined, grp: g.cloud?.gid };
     update((d) => ({ ...d, txns: d.txns.map((x) => (x.id === t.id ? nt : x)) }));
     if (g.cloud) { const gg = g; pushTxn({ ...db, groups: db.groups.some((x) => x.id === gg.id) ? db.groups.map((x) => (x.id === gg.id ? gg : x)) : [...db.groups, gg] }, nt); }
     setDetail(null);
@@ -426,10 +429,10 @@ export default function App() {
         </div>
       )}
 
-      {detail && <TxnDetail t={detail} db={db} update={update} setCat={(t, cat) => changePayeeCat(t.id, t.merchant, t.kind, cat)} applyGroup={doSplit} applyPeople={(t, c) => {
+      {detail && <TxnDetail t={detail} db={db} update={update} setCat={(t, cat) => changePayeeCat(t.id, t.merchant, t.kind, cat)} applyGroup={(t, g, r) => doSplit(t, g, r)} applyPeople={(t, c, r) => {
         const g: SplitGroup = { id: uid(), name: c.map((x) => x.name.split(' ')[0]).slice(0, 3).join(', '), members: c.slice(0, 9) };
         update((d) => ({ ...d, groups: [...d.groups, g] }));
-        doSplit(t, g);
+        doSplit(t, g, r);
       }} close={() => setDetail(null)} edit={(t) => { setEditing(t); setPrefill(undefined); setShowAdd(true); }} />}
 
       {showReview && <ReviewQueue db={db} update={update} onCat={changePayeeCat} close={() => setShowReview(false)} />}

@@ -10,9 +10,9 @@ import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
 import { Thumb, ReceiptViewer } from './receiptsScreen';
-import { allocateSplit, detectMode, splitWeights, personSplitRows, personSplitSummary } from './split';
+import { allocateSplit, detectMode, splitWeights, setupShares, personSplitRows, personSplitSummary } from './split';
 import { formatMoney } from './currency';
-import type { SplitMode } from './split';
+import type { SplitMode, SplitChoice } from './split';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
 
 /* ---------- hardware back button: last opened layer closes first ---------- */
@@ -35,10 +35,12 @@ export function handleBack(): boolean {
 }
 
 /* ---------- Transaction detail with the original SMS / email ---------- */
-export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat, update }: { update?: (fn: (d: DB) => DB) => void; setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[]) => void; applyGroup?: (t: Txn, g: SplitGroup) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
+export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat, update }: { update?: (fn: (d: DB) => DB) => void; setCat?: (t: Txn, cat: string) => void; applyPeople?: (t: Txn, c: { name: string; phone?: string }[], r?: SplitChoice) => void; applyGroup?: (t: Txn, g: SplitGroup, r?: SplitChoice) => void; t: Txn; db: DB; close: () => void; edit: (t: Txn) => void }) {
   const [rv, setRv] = useState(false);
   useBack(true, close);
   const [pick, setPick] = useState(false);
+  // the friends just picked (or the group just tapped) wait here until the split type is chosen
+  const [setup, setSetup] = useState<{ members: { name: string; phone?: string }[]; group?: SplitGroup } | null>(null);
   const [cat, setCatState] = useState(t.category);
   const [newCat, setNewCat] = useState(false);
   const [catMore, setCatMore] = useState(false);
@@ -71,14 +73,15 @@ export function TxnDetail({ t, db, close, edit, applyGroup, applyPeople, setCat,
         {!(t.splits && t.splits.length) && t.kind === 'expense' && applyGroup && (
           <div className="card" style={{ borderColor: 'var(--accent)' }}>
             <div className="card-title">👥 Split this {fmtINR(t.amount)}</div>
-            <div className="sub">One tap splits equally. Friends get a WhatsApp with what they owe.</div>
+            <div className="sub">Pick the people, then choose how to split: Equal, Full, Ratio or Custom.</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-              {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => applyGroup(t, g)}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
+              {db.groups.map((g) => <button key={g.id} className="chip" onClick={() => setSetup({ members: g.members.slice(0, 9).map((m) => ({ name: m.name, phone: m.phone })), group: g })}>👥 {g.name} ({g.members.length + 1}){g.cloud ? ' 🔗' : ''}</button>)}
               <button className="chip" onClick={() => setPick(true)}>＋ Pick friends</button>
             </div>
           </div>
         )}
-        {pick && applyPeople && <ContactPicker chosen={[]} max={9} close={() => setPick(false)} onDone={(c) => { setPick(false); if (c.length) applyPeople(t, c); }} />}
+        {pick && applyPeople && <ContactPicker chosen={[]} max={9} close={() => setPick(false)} onDone={(c) => { setPick(false); if (c.length) setSetup({ members: c }); }} />}
+        {setup && <SplitSetup amount={t.amount} members={setup.members} onClose={() => setSetup(null)} onSave={(r) => { const s = setup; setSetup(null); if (s.group) applyGroup?.(t, s.group, r); else applyPeople?.(t, s.members, r); }} />}
         <div className="card">
           <div className="kv"><span>Date</span><b>{dayLabel(t.date, t.time || timeOf(t.createdAt))}</b></div>
           <div className="kv"><span>Source</span><b>{from}</b></div>
@@ -299,6 +302,57 @@ export function SplitEditor({ db, update, amount, splits, setSplits, setGrp, mod
         <button className="btn-small" onClick={() => { if (name.trim()) { addPeople([{ name: name.trim() }]); setName(''); } }}>Add</button>
       </div>
       {picker && <ContactPicker chosen={splits.map((s) => s.name)} max={MAX_OTHERS - splits.length} close={() => setPicker(false)} onDone={(c) => { addPeople(c); setPicker(false); }} />}
+    </div>
+  );
+}
+
+/* ---------- Split setup: the type of split is chosen right after the people are picked ---------- */
+export function SplitSetup({ amount, members, onClose, onSave }: { amount: number; members: { name: string; phone?: string }[]; onClose: () => void; onSave: (r: SplitChoice) => void }) {
+  useBack(true, onClose);
+  const [mode, setMode] = useState<SplitMode>('equal');
+  const [parts, setParts] = useState<number[]>(() => members.map(() => 1));
+  const [youParts, setYouParts] = useState(1);
+  const [custom, setCustom] = useState<number[]>(() => members.map(() => 0));
+  const money = (n: number) => formatMoney(n, undefined, Math.round(Math.abs(n) * 100) % 100 !== 0);
+  const { shares, mine } = setupShares(amount, mode, members.length, parts, youParts, custom);
+  const canFull = members.length === 1; // the whole bill on one friend needs exactly one friend
+  const part = (v: string) => Math.min(99, Math.max(1, parseInt(v.replace(/[^0-9]/g, '') || '1', 10)));
+  const pubNote = members.some((m) => phone10(m.phone).length === 10) ? ' Friends with a number can be sent a WhatsApp with what they owe.' : '';
+  return (
+    <div className="sheet-backdrop" style={{ zIndex: 140 }} onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title">👥 Split {money(amount)} · {members.length + 1} people</div>
+        <div className="sub" style={{ marginTop: -2 }}>How should it be split?</div>
+        <div className="seg" style={{ margin: '6px 0 8px' }}>
+          <button className={mode === 'equal' ? 'seg-on' : ''} onClick={() => setMode('equal')}>Equal</button>
+          {canFull && <button className={mode === 'full' ? 'seg-on' : ''} onClick={() => setMode('full')}>Full</button>}
+          <button className={mode === 'ratio' ? 'seg-on' : ''} onClick={() => setMode('ratio')}>Ratio</button>
+          <button className={mode === 'custom' ? 'seg-on' : ''} onClick={() => setMode('custom')}>Custom</button>
+        </div>
+        {members.map((m, i) => (
+          <div key={i} className="split-row">
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.name}</span>
+            {mode === 'ratio' && <input className="input" style={{ width: 46, margin: 0, textAlign: 'center', padding: '4px 2px' }} inputMode="numeric" value={String(parts[i] ?? 1)} onChange={(e) => setParts(parts.map((x, j) => (j === i ? part(e.target.value) : x)))} />}
+            {mode === 'custom' ? <input className="input" style={{ width: 84, margin: 0 }} inputMode="decimal" value={String(custom[i] ?? 0)} onChange={(e) => setCustom(custom.map((x, j) => (j === i ? parseFloat(e.target.value.replace(/[^0-9.]/g, '')) || 0 : x)))} /> : <b>{money(shares[i] ?? 0)}</b>}
+            <span style={{ width: 28 }} />
+          </div>
+        ))}
+        <div className="split-row">
+          <span style={{ flex: 1, minWidth: 0 }}>You</span>
+          {mode === 'ratio' && <input className="input" style={{ width: 46, margin: 0, textAlign: 'center', padding: '4px 2px' }} inputMode="numeric" value={String(youParts)} onChange={(e) => setYouParts(part(e.target.value))} />}
+          <b>{money(mine)}</b>
+          <span style={{ width: 28 }} />
+        </div>
+        <div className="sub" style={{ marginTop: 6 }}>
+          {mode === 'equal' && `Equal: everyone pays the same, ${money(shares[0] ?? 0)} each.`}
+          {mode === 'full' && canFull && `Full: the whole ${money(amount)} is ${members[0].name}'s, your share ${money(0)}.`}
+          {mode === 'ratio' && 'Ratio: type parts like 2:1:1. You are counted too.'}
+          {mode === 'custom' && `Custom: type each person's exact amount.${mine < 0 ? ' (the friends amounts are more than the total)' : ''}`}
+          {pubNote}
+        </div>
+        <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => onSave({ mode, shares, parts, you: youParts })}>Save split</button>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+      </div>
     </div>
   );
 }

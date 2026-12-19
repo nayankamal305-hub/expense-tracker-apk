@@ -12,7 +12,7 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
-import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict, personSplitRows, personSplitSummary, groupPersonRows } from '../src/split';
+import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict, setupShares, personSplitRows, personSplitSummary, groupPersonRows } from '../src/split';
 import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay, isPausedOn } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
@@ -462,6 +462,23 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   eq('detect saved split mode: custom', detectMode([{ share: 50 }, { share: 25 }, { share: 25 }], 100), 'custom');
   eq('detect saved split mode: 50/50 is equal', detectMode([{ share: 50 }], 100), 'equal');
   eq('allocPaise: zero weights never divide by zero', allocPaise(1000, [0, 0]), [0, 0]);
+}
+
+// --- split setup: the type chosen right after picking people gives the same numbers the editor uses
+{
+  const paise = (n: number) => Math.round(n * 100);
+  const eq0 = setupShares(900, 'equal', 2, [1, 1], 1);
+  eq('setup equal Rs900 / 2 friends', [eq0.shares.map(paise), paise(eq0.mine)], [[30000, 30000], 30000]);
+  const full = setupShares(900, 'full', 1, [1], 1);
+  eq('setup full Rs900 on one friend: your share 0', [full.shares.map(paise), paise(full.mine)], [[90000], 0]);
+  const ratio = setupShares(900, 'ratio', 2, [1, 1], 2);
+  eq('setup ratio 2:1:1 on Rs900', [ratio.shares.map(paise), paise(ratio.mine)], [[22500, 22500], 45000]);
+  const custom = setupShares(900, 'custom', 2, [1, 1], 1, [300, 200]);
+  eq('setup custom 300 + 200 leaves 400 for you', [custom.shares.map(paise), paise(custom.mine)], [[30000, 20000], 40000]);
+  const over = setupShares(900, 'custom', 2, [1, 1], 1, [600, 400]);
+  t('setup custom over the total shows a negative share for you, nothing invented', paise(over.mine) === -10000, String(over.mine));
+  const none = setupShares(900, 'equal', 0, [], 1);
+  t('setup with no friends picked leaves the whole bill with you', paise(none.mine) === 90000 && none.shares.length === 0, JSON.stringify(none));
 }
 
 // --- settled shares: an edit must never change or drop money already paid
