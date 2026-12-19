@@ -10,7 +10,7 @@ import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
 import { Thumb, ReceiptViewer } from './receiptsScreen';
-import { allocateSplit, detectMode, splitWeights } from './split';
+import { allocateSplit, detectMode, splitWeights, personSplitRows, personSplitSummary } from './split';
 import { formatMoney } from './currency';
 import type { SplitMode } from './split';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
@@ -361,20 +361,51 @@ export function WaSheet({ db, names, close }: { db: DB; names: string[]; close: 
 }
 
 /* ---------- Friends: who owes what, settle up ---------- */
-export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void; goShared?: () => void } }) {
+type FriendLine = { name: string; phone?: string; due: number; dueCount: number; settled: number; settledCount: number; total: number; count: number };
+
+/** One friend in the list: their due, what was split in all, and a tap for every expense. */
+function FriendCard({ p, db, open, settle, remind, wa }: { p: FriendLine; db: DB; open: () => void; settle: () => void; remind: () => void; wa: () => void }) {
+  const pub = duesFor(db, p.name, true).total;
+  const priv = Math.max(0, round2(p.due - pub));
+  return (
+    <div className="card" onClick={open} style={{ cursor: 'pointer' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <b style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
+        <b style={{ color: p.due > 0 ? 'var(--accent)' : 'var(--muted)', whiteSpace: 'nowrap' }}>{p.due > 0 ? fmtINR(p.due) : 'settled ✓'}</b>
+      </div>
+      <div className="sub">
+        {p.dueCount > 0 ? `${p.dueCount} split${p.dueCount === 1 ? '' : 's'} pending` : 'All paid back'} · {p.count} split{p.count === 1 ? '' : 's'} in all · {fmtINR(p.total)} their part{priv > 0 ? ` · ${fmtINR(priv)} private` : ''} · tap for every expense ›
+      </div>
+      {p.due > 0 && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+          <button className="btn-small" onClick={settle}>✓ Settled</button>
+          <button className="btn-small" onClick={remind}>📤 Remind</button>
+          {pub > 0 && <button className="btn-small" onClick={wa}>💬 WhatsApp due {fmtINR(pub)}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void; goShared?: () => void; openDetail?: (t: Txn) => void } }) {
   const { db } = ctx;
   const [msg, setMsg] = useState('');
-  const owed = useMemo(() => {
-    const m = new Map<string, { name: string; phone?: string; total: number; items: string[] }>();
-    for (const t of [...db.txns].sort(cmpNewest)) for (const s of t.splits || []) {
-      if (s.settled || s.share <= 0) continue;
-      const e = m.get(s.name) || { name: s.name, phone: s.phone, total: 0, items: [] };
-      e.total += s.share; e.items.push(`${t.merchant} ${fmtINR(s.share)} (${t.date})`);
+  const [open, setOpen] = useState<string | null>(null);
+  const people = useMemo<FriendLine[]>(() => {
+    const m = new Map<string, FriendLine>();
+    for (const t of db.txns) for (const s of t.splits || []) {
+      if (!(s.share > 0)) continue;
+      const e = m.get(s.name) || { name: s.name, phone: s.phone, due: 0, dueCount: 0, settled: 0, settledCount: 0, total: 0, count: 0 };
+      if (s.settled) { e.settled += s.share; e.settledCount++; } else { e.due += s.share; e.dueCount++; }
+      e.total += s.share; e.count++;
+      if (!e.phone && s.phone) e.phone = s.phone;
       m.set(s.name, e);
     }
-    return [...m.values()].sort((a, b) => b.total - a.total);
+    return [...m.values()].map((o) => ({ ...o, due: round2(o.due), settled: round2(o.settled), total: round2(o.total) }));
   }, [db.txns]);
-  const grand = owed.reduce((a, o) => a + o.total, 0);
+  const owing = people.filter((p) => p.due > 0).sort((a, b) => b.due - a.due);
+  const done = people.filter((p) => !(p.due > 0)).sort((a, b) => b.settled - a.settled);
+  const grand = round2(owing.reduce((a, o) => a + o.due, 0));
   function settle(name: string) {
     for (const t of db.txns) if (t.grp) for (const s of t.splits || []) if (s.name === name && !s.settled && s.share > 0 && s.pub) pushPayment(t.grp, phone10(s.phone), 'owner', s.share, `settled ${t.merchant}`);
     ctx.update((d) => ({ ...d, txns: d.txns.map((t) => (t.splits?.some((s) => s.name === name && !s.settled) ? { ...t, splits: t.splits.map((s) => (s.name === name ? { ...s, settled: true } : s)) } : t)) }));
@@ -383,6 +414,7 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
     const text = `Hi ${o.name.split(' ')[0]}, quick reminder: you owe me ${fmtINR(o.total)}.\n${o.items.slice(0, 8).join('\n')}`;
     try { await Share.share({ text, dialogTitle: `Remind ${o.name}` }); } catch { setMsg('Could not open share.'); }
   }
+  if (open) return <PersonSplits db={db} update={ctx.update} name={open} back={() => setOpen(null)} openDetail={ctx.openDetail} />;
   return (
     <div className="screen">
       <button className="back-btn" onClick={ctx.back}>‹ Back</button>
@@ -390,20 +422,20 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       <div className="card">
         <div className="stat-label">Friends owe you</div>
         <div className="stat-val" style={{ color: 'var(--accent)' }}>{fmtINR(grand)}</div>
-        <div className="sub">Split any transaction with up to 9 people (add sheet, or tap a transaction, Edit). Tap Settled when a friend pays you back.</div>
+        <div className="sub">Tap a person to see every expense you split with them: the bill, their part and your part.</div>
       </div>
-      {owed.length === 0 && <div className="empty">Nobody owes you anything right now.</div>}
-      {owed.map((o) => (
-        <div key={o.name} className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{o.name}</b><b>{fmtINR(o.total)}</b></div>
-          <div className="sub">{o.items.length} unsettled {o.items.length === 1 ? 'split' : 'splits'}{duesFor(db, o.name, true).total < o.total ? ` · ${fmtINR(o.total - duesFor(db, o.name, true).total)} private` : ''}</div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-            <button className="btn-small" onClick={() => settle(o.name)}>✓ Settled</button>
-            <button className="btn-small" onClick={() => remind(o)}>📤 Remind</button>
-            {duesFor(db, o.name, true).total > 0 && <button className="btn-small" onClick={async () => { const d = duesFor(db, o.name, true); setMsg(await sendWhatsApp(o.name, d.total, d.items, d.phone)); }}>💬 WhatsApp due {fmtINR(duesFor(db, o.name, true).total)}</button>}
-          </div>
-        </div>
+      {people.length === 0 && <div className="empty">Nobody owes you anything right now.</div>}
+      {owing.map((o) => (
+        <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => settle(o.name)} remind={() => remind({ name: o.name, total: o.due, items: duesFor(db, o.name, false).items })} wa={async () => { const d = duesFor(db, o.name, true); setMsg(await sendWhatsApp(o.name, d.total, d.items, d.phone)); }} />
       ))}
+      {done.length > 0 && (
+        <div>
+          <div className="card-title" style={{ marginTop: 14 }}>All settled ({done.length})</div>
+          {done.map((o) => (
+            <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => settle(o.name)} remind={() => remind({ name: o.name, total: 0, items: [] })} wa={() => { /* nothing left to ask for */ }} />
+          ))}
+        </div>
+      )}
       <button className="btn-primary" onClick={() => ctx.goShared?.()}>👥 Shared groups (friends see everything)</button>
       {db.groups.length > 0 && (
         <div className="card">
@@ -414,6 +446,70 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
           ))}
         </div>
       )}
+      {msg && <div className="notice">{msg}</div>}
+    </div>
+  );
+}
+
+/* ---------- One person: every expense that was split with them ---------- */
+export function PersonSplits({ db, update, name, back, openDetail }: { db: DB; update: (fn: (d: DB) => DB) => void; name: string; back: () => void; openDetail?: (t: Txn) => void }) {
+  const rows = useMemo(() => personSplitRows(db.txns, name), [db.txns, name]);
+  const sum = useMemo(() => personSplitSummary(rows), [rows]);
+  const [msg, setMsg] = useState('');
+  const [hideSettled, setHideSettled] = useState(false);
+  useBack(true, back);
+  const pub = duesFor(db, name, true);
+  function settle() {
+    for (const t of db.txns) if (t.grp) for (const s of t.splits || []) if (s.name === name && !s.settled && s.share > 0 && s.pub) pushPayment(t.grp, phone10(s.phone), 'owner', s.share, `settled ${t.merchant}`);
+    update((d) => ({ ...d, txns: d.txns.map((t) => (t.splits?.some((s) => s.name === name && !s.settled) ? { ...t, splits: t.splits.map((s) => (s.name === name ? { ...s, settled: true } : s)) } : t)) }));
+  }
+  const list = hideSettled ? rows.filter((r) => !r.settled) : rows;
+  const first = name.split(' ')[0];
+  return (
+    <div className="screen">
+      <button className="back-btn" onClick={back}>‹ Back</button>
+      <div className="greet">{name}</div>
+      <div className="card">
+        <div className="stat-label">{sum.due > 0 ? 'Owes you' : 'All settled'}</div>
+        <div className="stat-val" style={{ color: sum.due > 0 ? 'var(--accent)' : 'var(--muted)' }}>{fmtINR(sum.due)}</div>
+        <div className="sub">
+          {sum.dueCount} of {sum.count} split{sum.count === 1 ? '' : 's'} pending
+          {sum.settled > 0 ? ` · ${fmtINR(sum.settled)} already paid back` : ''}
+          {` · ${fmtINR(sum.total)} their part in all`}
+        </div>
+        {sum.due > 0 && (
+          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+            <button className="btn-small" onClick={settle}>✓ Mark all settled</button>
+            {pub.total > 0 && <button className="btn-small" onClick={async () => setMsg(await sendWhatsApp(name, pub.total, pub.items, pub.phone))}>💬 WhatsApp due {fmtINR(pub.total)}</button>}
+          </div>
+        )}
+      </div>
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+          <div className="card-title" style={{ margin: 0 }}>Every split with {first} ({rows.length})</div>
+          {sum.settledCount > 0 && <button className="btn-small" onClick={() => setHideSettled(!hideSettled)}>{hideSettled ? `Show paid (${sum.settledCount})` : 'Hide paid'}</button>}
+        </div>
+        {rows.length === 0 && <div className="sub">No splits with {first} yet.</div>}
+        {list.map((r) => {
+          const t = db.txns.find((x) => x.id === r.id);
+          return (
+            <div key={r.id} className="txn-row" onClick={() => { if (t && openDetail) openDetail(t); }}>
+              <CatIcon db={db} name={r.category} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.merchant}</span>
+                  <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtINR(r.share)}</span>
+                </div>
+                <div className="txn-meta">
+                  {dayLabel(r.date, r.time)} · bill {fmtINR(r.amount)} · your part {fmtINR(r.mine)} · {r.settled ? 'paid back ✓' : 'pending'}{r.pub ? ' · 📣' : ' · 🔒'}
+                </div>
+              </div>
+              {openDetail && <span style={{ color: 'var(--muted)', alignSelf: 'center' }}>›</span>}
+            </div>
+          );
+        })}
+        {list.length > 0 && <div className="sub" style={{ marginTop: 8 }}>Tap any expense to open it: original SMS or email, category, split and edit.</div>}
+      </div>
       {msg && <div className="notice">{msg}</div>}
     </div>
   );

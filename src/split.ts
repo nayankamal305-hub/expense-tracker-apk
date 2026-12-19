@@ -1,4 +1,4 @@
-import type { SplitShare } from './types';
+import type { SplitShare, Txn } from './types';
 
 // How a bill is divided: 'equal' = same part for everyone, 'full' = one friend carries the
 // whole amount, 'ratio' = parts you type (2:1:1), 'custom' = exact amounts you type.
@@ -59,4 +59,94 @@ export function settledConflict(
     if (Math.round(n.share * 100) !== Math.round(o.share * 100)) return `${o.name} is marked settled at ${money(o.share)}. This change makes it ${money(n.share)}, and the amount already paid would be lost, so it is not saved.`;
   }
   return null;
+}
+
+/* ---------- One person, every split: what each bill was, their part, your part ---------- */
+export interface PersonSplitRow {
+  id: string; // the transaction id, so a row can open the full transaction
+  date: string;
+  time?: string;
+  createdAt: number;
+  merchant: string;
+  category: string;
+  amount: number; // the whole bill
+  share: number; // that person's part
+  mine: number; // your own part of the same bill
+  settled: boolean;
+  pub?: boolean;
+  phone?: string;
+}
+
+/** Every transaction that was split with this person, newest first. Settled ones stay in the list. */
+export function personSplitRows(txns: Txn[], name: string): PersonSplitRow[] {
+  const rows: PersonSplitRow[] = [];
+  for (const t of txns) {
+    const s = (t.splits || []).find((x) => x.name === name);
+    if (!s || !(s.share > 0)) continue; // a 0 share (a Full split on someone else) is not their expense
+    const others = (t.splits || []).reduce((a, x) => a + (x.share > 0 ? x.share : 0), 0);
+    rows.push({
+      id: t.id,
+      date: t.date,
+      time: t.time,
+      createdAt: t.createdAt || 0,
+      merchant: t.merchant,
+      category: t.category,
+      amount: t.amount,
+      share: s.share,
+      mine: Math.max(0, Math.round((t.amount - others) * 100) / 100),
+      settled: !!s.settled,
+      pub: s.pub,
+      phone: s.phone,
+    });
+  }
+  return rows.sort((a, b) => (b.date + ' ' + (b.time || '00:00')).localeCompare(a.date + ' ' + (a.time || '00:00')) || b.createdAt - a.createdAt);
+}
+
+export interface PersonSplitSummary {
+  count: number; // every split with this person
+  total: number; // all of their parts added up
+  dueCount: number;
+  due: number; // what they still owe you
+  settledCount: number;
+  settled: number; // what they already paid back
+}
+
+export function personSplitSummary(rows: PersonSplitRow[]): PersonSplitSummary {
+  let total = 0, due = 0, settled = 0, dueCount = 0, settledCount = 0;
+  for (const r of rows) {
+    total += r.share;
+    if (r.settled) { settled += r.share; settledCount++; } else { due += r.share; dueCount++; }
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { count: rows.length, total: r2(total), dueCount, due: r2(due), settledCount, settled: r2(settled) };
+}
+
+/* ---------- One person inside a shared (online) group ---------- */
+export interface GroupSplitLike { id: string; payer: string; merchant: string; amount: number; date: string; note?: string; shares: Record<string, number>; at?: number; time?: string }
+export interface GroupPayLike { id: string; from: string; to: string; amount: number; date: string; note?: string; at?: number }
+export interface GroupPersonRow {
+  kind: 'split' | 'pay';
+  id: string;
+  date: string;
+  time?: string;
+  at?: number;
+  title: string; // merchant, or who paid whom
+  amount: number; // their share of a bill, or the money paid
+  payer?: string;
+  note?: string;
+}
+
+/** That person's expenses and payments inside one shared group, newest first. */
+export function groupPersonRows(g: { splits: GroupSplitLike[]; pays: GroupPayLike[] }, me: string, personId: string): GroupPersonRow[] {
+  const rows: GroupPersonRow[] = [];
+  for (const s of g.splits || []) {
+    const share = (s.shares || {})[personId] || 0;
+    if (!(share > 0)) continue;
+    rows.push({ kind: 'split', id: s.id, date: s.date, time: s.time, at: s.at, title: s.merchant, amount: share, payer: s.payer, note: s.note });
+  }
+  for (const p of g.pays || []) {
+    if (!((p.from === me && p.to === personId) || (p.from === personId && p.to === me))) continue;
+    rows.push({ kind: 'pay', id: p.id, date: p.date, at: p.at, title: p.from === me ? 'You paid' : 'They paid you', amount: p.amount, note: p.note });
+  }
+  return rows.sort((a, b) => (b.date + ' ' + (b.time || '00:00')).localeCompare(a.date + ' ' + (a.time || '00:00')) || (b.at || 0) - (a.at || 0));
 }

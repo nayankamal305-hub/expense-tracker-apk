@@ -700,7 +700,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
     { label: '📄 Import statement', sub: 'PDF, CSV or Excel file → Review', screen: 'import' },
     { label: '🏦 Accounts & deposits', sub: db.accounts.length ? `${db.accounts.length} accounts · Total ${fmtINR(total)}` : 'Add bank, card, wallet or FD', screen: 'deposits' },
     { label: '🗓️ Daily trackers', sub: db.trackers.length ? `${db.trackers.length} tracker${db.trackers.length > 1 ? 's' : ''} · tiffin, milk, paper…` : 'Tiffin, milk, newspaper: reminders + monthly count', screen: 'trackers' },
-    { label: '🧾 Bill split: friends & who owes you', sub: 'Friends you split bills with, and who owes you', screen: 'friends' },
+    { label: '🧾 Bill split: friends & who owes you', sub: 'Friends you split bills with, who owes you, and every expense split with each person', screen: 'friends' },
     { label: '🧾 Bill split: groups', sub: 'Trip or flat groups: invite on WhatsApp, see who owes whom', screen: 'shared' },
     { label: '🔁 Recurring & subscriptions', sub: db.recurring.filter((r) => r.active).length ? `${db.recurring.filter((r) => r.active).length} active` : 'Salary, rent, Netflix…', screen: 'recurring' },
     { label: '🏷️ Auto-categorise rules', sub: db.rules.length ? `${db.rules.length} rule${db.rules.length > 1 ? 's' : ''} — e.g. Swiggy → Food` : 'Set a category once per shop', screen: 'rules' },
@@ -721,7 +721,7 @@ export function MoreScreen({ ctx }: { ctx: Ctx }) {
   const sections: { title: string; hint: string; keys: string[] }[] = [
     { title: 'Add your money data', hint: 'Bring in bank messages, emails and files', keys: ['sms', 'email', 'import', 'receipts'] },
     { title: 'My money', hint: 'Accounts, auto-debits, bills and loans', keys: ['accounts', 'deposits', 'autopay', 'recurring', 'trackers', 'ledger'] },
-    { title: 'Bill split with friends', hint: 'Split a trip or flat bill and see who owes whom', keys: ['friends', 'shared'] },
+    { title: 'Bill split with friends', hint: 'Split a trip or flat bill and see who owes whom', keys: ['friends', 'shared', 'person', 'person wise', 'split person', 'every expense'] },
     { title: 'Family & function budget', hint: 'One budget shared with family members', keys: ['family'] },
     { title: 'Tools', hint: 'Rules, fixes, export and backup', keys: ['rules', 'repair', 'export', 'backup'] },
     { title: 'Settings', hint: 'Look, lock, currency and sign-in', keys: ['settings', 'currency', 'lock', 'google'] },

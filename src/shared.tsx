@@ -5,6 +5,8 @@ import { fmtINR, dayLabel, timeOf } from './store';
 import { cloudGroupFor, shareGroup, joinGroup, joinedGroups, leaveJoined, loadGroup, balances, addGroupExpense, pushPayment, cloudSession, phone10, feedKey, shareGroupInvite, revokeGroupInvite, Joined, GroupData, GPay, GSplit } from './cloud';
 import { Share } from '@capacitor/share';
 import { inviteMessage, clipboardInvite, parseInvite } from './invite';
+import { groupPersonRows } from './split';
+import { useBack } from './extra';
 
 type Ctx = { db: DB; update: (fn: (d: DB) => DB) => void; back: () => void };
 
@@ -13,6 +15,7 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [add, setAdd] = useState(false);
+  const [person, setPerson] = useState<string | null>(null);
   const [m, setM] = useState(''); const [a, setA] = useState(''); const [n, setN] = useState('');
   const gidRef = useRef(gid);
   async function refresh() {
@@ -57,9 +60,15 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
       </div>
       <div className="card">
         <div className="card-title">Per person</div>
+        <div className="sub" style={{ marginBottom: 4 }}>Tap a person to see every expense in this group with their part.</div>
         {d.people.map((p) => (
-          <div key={p.id} className="kv"><span>{nm(p.id)}<span className="sub"> · paid {fmtINR(bal.paid[p.id] || 0)} · share {fmtINR(bal.share[p.id] || 0)}</span></span>
-            <b style={{ color: (bal.net[p.id] || 0) < -0.009 ? 'var(--neg)' : 'var(--pos)' }}>{(bal.net[p.id] || 0) >= 0 ? '+' : '−'}{fmtINR(Math.abs(bal.net[p.id] || 0))}</b></div>
+          <div key={p.id} className="kv" onClick={() => setPerson(p.id)} style={{ cursor: 'pointer' }}>
+            <span>{nm(p.id)}<span className="sub"> · paid {fmtINR(bal.paid[p.id] || 0)} · share {fmtINR(bal.share[p.id] || 0)}</span></span>
+            <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+              <b style={{ color: (bal.net[p.id] || 0) < -0.009 ? 'var(--neg)' : 'var(--pos)' }}>{(bal.net[p.id] || 0) >= 0 ? '+' : '−'}{fmtINR(Math.abs(bal.net[p.id] || 0))}</b>
+              <span style={{ color: 'var(--muted)', marginLeft: 6 }}>›</span>
+            </span>
+          </div>
         ))}
       </div>
       <div className="card">
@@ -80,6 +89,36 @@ function GroupView({ gid, me, code, onBack }: { gid: string; me: string; code?: 
         ))}
       </div>
       {err && <div className="notice">{err}</div>}
+      {person && <GroupPersonSheet d={d} me={me} personId={person} nm={nm} onClose={() => setPerson(null)} />}
+    </div>
+  );
+}
+
+/** One person inside a shared group: their share of every expense, and the money that passed between you. */
+function GroupPersonSheet({ d, me, personId, nm, onClose }: { d: GroupData; me: string; personId: string; nm: (id: string) => string; onClose: () => void }) {
+  useBack(true, onClose);
+  const rows = groupPersonRows(d, me, personId);
+  const bills = rows.filter((r) => r.kind === 'split');
+  const share = Math.round(bills.reduce((a, r) => a + r.amount, 0) * 100) / 100;
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title">{nm(personId)}</div>
+        <div className="sub">Their part of {bills.length} expense{bills.length === 1 ? '' : 's'} in this group: {fmtINR(share)}</div>
+        <div className="card">
+          {rows.length === 0 && <div className="sub">Nothing split with them in this group yet.</div>}
+          {rows.map((r) => (
+            <div key={r.kind + r.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <b style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.kind === 'split' ? r.title : r.title === 'You paid' ? `You paid ${nm(personId)}` : `${nm(personId)} paid you`}</b>
+                <b style={{ whiteSpace: 'nowrap' }}>{fmtINR(r.amount)}</b>
+              </div>
+              <div className="sub">{dayLabel(r.date, r.time || (r.at ? timeOf(r.at) : undefined))}{r.kind === 'split' && r.payer ? ` · paid by ${nm(r.payer)}` : ''}{r.note ? ` · ${r.note}` : ''}</div>
+            </div>
+          ))}
+        </div>
+        <button className="btn-ghost" onClick={onClose}>Close</button>
+      </div>
     </div>
   );
 }

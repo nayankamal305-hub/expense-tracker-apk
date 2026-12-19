@@ -12,7 +12,7 @@ import { applyPayeeRename, applyPayeeCategory, nameForItem } from '../src/dedupe
 import { findIncomeFixes, applyIncomeFixes, rederiveNames, applyRederived } from '../src/repairLogic';
 import { learnRule } from '../src/store';
 import { cleanText } from '../src/store';
-import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict } from '../src/split';
+import { allocateSplit, splitWeights, detectMode, allocPaise, settledConflict, personSplitRows, personSplitSummary, groupPersonRows } from '../src/split';
 import { periodRange as trPeriod, periodOf as trPeriodOf, periodStats as trStats, clampStartDay, isPausedOn } from '../src/trackerPeriod';
 import * as fs from 'fs';
 
@@ -475,6 +475,41 @@ eq('dedupe keeps one of two', dedupeList([a, a2]).items.length, 1);
   t('settled guard: adding a person is allowed', settledConflict(before, [...before, { name: 'Asha', phone: '', share: 10, settled: false }], m) === null, 'blocked');
   t('settled guard: an old split with no settled shares is always editable', settledConflict([{ name: 'Ravi', phone: '', share: 50, settled: false }], [{ name: 'Ravi', phone: '', share: 70, settled: false }], m) === null, 'blocked');
   t('settled guard: nothing stored yet, nothing to block', settledConflict(undefined, [{ name: 'Ravi', phone: '', share: 50, settled: true }], m) === null, 'blocked');
+
+// --- One person, every split with them
+const mkT = (o: any) => ({ id: o.id, kind: 'expense', amount: o.amount, merchant: o.merchant || 'Shop', category: o.category || 'Food', date: o.date, time: o.time, createdAt: o.createdAt || 0, splits: o.splits } as any);
+const ptxns = [
+  mkT({ id: 'a', amount: 900, date: '2026-12-10', time: '20:15', merchant: 'Zomato', splits: [{ name: 'Ravi', share: 300, settled: false, pub: true, phone: '9876543210' }, { name: 'Priya', share: 300, settled: false }] }),
+  mkT({ id: 'b', amount: 500, date: '2026-12-12', time: '09:05', merchant: 'Ola', splits: [{ name: 'Ravi', share: 500, settled: true, pub: true }] }),
+  mkT({ id: 'c', amount: 200, date: '2026-12-14', merchant: 'Tea', splits: [{ name: 'Ravi', share: 100, settled: false }] }),
+  mkT({ id: 'd', amount: 400, date: '2026-12-15', merchant: 'NoSplit' }),
+];
+const ravi = personSplitRows(ptxns as any, 'Ravi');
+eq('person rows: only that person splits, newest first', ravi.map((r) => r.id), ['c', 'b', 'a']);
+eq('person rows: their part and your part of the same bill', ravi.map((r) => [r.share, r.mine]), [[100, 100], [500, 0], [300, 300]]);
+eq('person rows: bill amount kept', ravi.map((r) => r.amount), [200, 500, 900]);
+eq('person rows: settled state carried', ravi.map((r) => r.settled), [false, true, false]);
+eq('person rows: a 0 share is not their expense', personSplitRows([mkT({ id: 'z', amount: 300, date: '2026-12-01', splits: [{ name: 'Ravi', share: 0, settled: false }, { name: 'Priya', share: 300, settled: false }] })] as any, 'Ravi').length, 0);
+eq('person rows: unknown person has nothing', personSplitRows(ptxns as any, 'Nobody').length, 0);
+const rs = personSplitSummary(ravi);
+eq('person summary: due only unsettled', [rs.due, rs.dueCount], [400, 2]);
+eq('person summary: settled total', [rs.settled, rs.settledCount], [500, 1]);
+eq('person summary: total and count', [rs.total, rs.count], [900, 3]);
+eq('person summary: paise safe', personSplitSummary([{ id: 'x', date: '2026-12-01', createdAt: 0, merchant: 'm', category: 'c', amount: 100, share: 33.33, mine: 33.34, settled: false }]).due, 33.33);
+
+// --- One person inside a shared group
+const gd = {
+  splits: [
+    { id: 's1', payer: 'owner', merchant: 'Dinner', amount: 900, date: '2026-12-11', time: '21:00', note: '', shares: { owner: 300, '9000000001': 300, '9000000002': 300 } },
+    { id: 's2', payer: '9000000001', merchant: 'Cab', amount: 300, date: '2026-12-12', shares: { owner: 150, '9000000001': 150 } },
+  ],
+  pays: [{ id: 'p1', from: '9000000001', to: 'owner', amount: 200, date: '2026-12-13' }, { id: 'p2', from: '9000000002', to: 'owner', amount: 50, date: '2026-12-13' }],
+};
+const gRows = groupPersonRows(gd as any, 'owner', '9000000001');
+eq('group person rows: their shares and our payment, newest first', gRows.map((r) => r.id), ['p1', 's2', 's1']);
+eq('group person rows: amounts are their part', gRows.filter((r) => r.kind === 'split').map((r) => r.amount), [150, 300]);
+eq('group person rows: someone else payment is not included', gRows.some((r) => r.id === 'p2'), false);
+eq('group person rows: a person with no share has nothing', groupPersonRows(gd as any, 'owner', '9000000003').length, 0);
 }
 
 console.log(out.join('\n')); console.log(`\n${pass} passed, ${fail} failed`);

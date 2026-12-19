@@ -352,7 +352,7 @@ export default function App() {
     if (note) alert(note);
     if (pub) setTimeout(() => setWaNames(mem.map((m) => m.name)), 250);
   }
-  const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google'), goShared: () => setScreen('shared') };
+  const moreCtx = { db, update, back: () => setScreen(null), goGoogle: () => setScreen('google'), goShared: () => setScreen('shared'), openDetail: (t: Txn) => setDetail(t) };
 
   return (
     <div className="app" key={cur}>
