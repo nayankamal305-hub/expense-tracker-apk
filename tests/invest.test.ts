@@ -11,6 +11,7 @@ import {
   parseDhanAllotment,
   parseDhanSnapshot,
   parseFdText,
+  parseCas,
   parseNpsNav,
   parseYahoo,
   fdValueP,
@@ -255,6 +256,128 @@ const NPS = `ID\tDATE OF NAV\tPFM NAME\tSCHEME ID\tSCHEME NAME\tNAV VALUE
   const s = summarize(emptyInvest(), '2026-12-22');
   check(s.investedP === 0 && s.valueP === 0 && s.gainP === 0, 'empty state is all zero');
   check(s.rows.length === 6, 'six rows always exist (MF, stocks, FD, NPS, gold, other)', s.rows.map((r) => r.kind).join(','));
+}
+
+
+/* ---------- 12. CDSL statement: the real table shapes, with the numbers kept and the names generic ---------- */
+const CAS = `CONSOLIDATED ACCOUNT STATEMENT (CAS) FOR SECURITIES HELD IN DEMAT
+FORM AND INVESTMENTS IN MUTUAL FUNDS
+HOLDING STATEMENT AS ON 30-09-2026
+Market
+ISIN Security Price / Value (\`)
+ACME AMC LTD#ACME MF-
+INF000AA0001 10.000 -- -- -- 10.000 82.8300 828.30
+ACME SENSEX ETF
+BOND ISSUER LTD#9.50% SEC
+INE000BB0002 5 987.35 4,936.75
+NCD 24AP26
+Portfolio Value \` 5,765.05 as on 30-09-2026
+MUTUAL FUND UNITS HELD AS ON 30-09-2026
+Scheme Name ISIN Folio No. ARN Code Bal NAV (\`) Valuation (\`)
+380Y - Some AMC
+Life Fund - INF000CC0003 1048502152 20.752 28.1788 500.00 584.77 0 .81 0 84.77 16.95
+Gr. DIRECT DIRECT
+Grand Total 500.00 584.77
+`;
+{
+  const cas = parseCas(CAS);
+  check(!!cas, 'CAS parses');
+  check(cas?.asOn === '2026-09-30', 'CAS: as-on date', cas?.asOn);
+  check(cas?.demat.length === 2, 'CAS: two demat rows', cas?.demat.length);
+  const etf = cas?.demat.find((d) => d.isin === 'INF000AA0001')!;
+  check(etf?.kind === 'etf', 'CAS: ETF row kind', etf?.kind);
+  check(etf?.units === 10, 'CAS: ETF units 10', etf?.units);
+  check(etf?.priceP === 8283, 'CAS: ETF price 82.83', etf?.priceP);
+  check(etf?.valueP === 82830, 'CAS: ETF value 828.30', etf?.valueP);
+  check(/SENSEX ETF/.test(etf?.name || ''), 'CAS: ETF name read from the wrapped lines', etf?.name);
+  const bond = cas?.demat.find((d) => d.isin === 'INE000BB0002')!;
+  check(bond?.kind === 'bond', 'CAS: bond row kind', bond?.kind);
+  check(bond?.units === 5, 'CAS: bond units 5', bond?.units);
+  check(bond?.valueP === 493675, 'CAS: bond value 4936.75', bond?.valueP);
+  check(/BOND ISSUER/.test(bond?.name || ''), 'CAS: bond keeps its issuer name', bond?.name);
+  check(cas?.dematValueP === 82830 + 493675, 'CAS: demat total', cas?.dematValueP);
+  check(cas?.mf.length === 1, 'CAS: one MF scheme', cas?.mf.length);
+  const mf = cas?.mf[0]!;
+  check(mf?.units === 20.752, 'CAS: MF units 20.752', mf?.units);
+  check(mf?.investedP === 50000, 'CAS: MF invested Rs 500', mf?.investedP);
+  check(mf?.valueP === 58477, 'CAS: MF value 584.77', mf?.valueP);
+  check(parseCas('no statement here') === null, 'CAS: junk gives null');
+  check(parseCas('') === null, 'CAS: empty gives null');
+}
+
+/* ---------- 13. FD receipt as the phone reads it: the label and the number split over two lines ---------- */
+const FD_PDF = `MR.KAMAL NAYAN
+Address : SOME ADDRESS, GAYA - 824209,
+Ph no: +917033167496
+Confirmation of receipt for TERM DEPOSIT ACCOUNT on 20-08-2026:
+Customer ID no. : R009282192
+Deposit : INR 5357.00
+PAN no. : XXXXXX126Q
+amount
+Nature of deposit : FD (TD ZET MAGNET)
+Deposit value : 20-08-2026
+Deposit no. : 20012522051570
+Interest rate per annum : 6.5%
+Deposit term : 0 Months 390
+Maturity date : 14-09-2027
+Maturity : INR 5739.23
+amount
+`;
+{
+  const fd = parseFdText(FD_PDF, 'SBMBANK');
+  check(!!fd, 'FD from pdf-style text parses');
+  check(fd?.principalP === 535700, 'FD: principal 5357', fd?.principalP);
+  check(fd?.maturityP === 573923, 'FD: maturity 5739.23', fd?.maturityP);
+  check(fd?.maturity === '2027-09-14', 'FD: maturity date', fd?.maturity);
+}
+
+/* ---------- 14. Per-symbol demat valuation, bonds in Other, zero-unit rows dropped ---------- */
+{
+  const cas = parseCas(CAS)!;
+  const st: InvState = { ...emptyInvest(), demat: cas.demat, mfH: cas.mf, casAt: cas.asOn };
+  st.demat = [...st.demat, { isin: 'INF000DD0004', name: 'EMPTY ETF', kind: 'etf', units: 0, priceP: 10000, valueP: 0, asOn: cas.asOn }];
+  st.prices['EQ:ACMEETF'] = { p: 9000, d: '2026-12-22', s: 'Yahoo' };
+  st.demat = st.demat.map((d) => (d.isin === 'INF000AA0001' ? { ...d, sym: 'ACMEETF' } : d));
+  st.prices['MF:INF000CC0003'] = { p: 2900, d: '2026-12-22', s: 'AMFI 1' };
+  const s = summarize(st, '2026-12-22');
+  const eq = s.rows.find((r) => r.kind === 'eq')!;
+  check(eq.holdings.length === 1, 'demat: only the ETF with units is shown', eq.holdings.length);
+  check(eq.holdings[0].valueP === 90000, 'demat: value is units x live price', eq.holdings[0].valueP);
+  check(eq.holdings[0].priceSrc === 'Yahoo', 'demat: live price source named', eq.holdings[0].priceSrc);
+  const other = s.rows.find((r) => r.kind === 'other')!;
+  check(other.holdings.length === 1 && other.holdings[0].kind === 'other', 'demat: bond sits under Other', other.holdings.length);
+  const mfRow = s.rows.find((r) => r.kind === 'mf')!;
+  check(mfRow.holdings.length === 1, 'CAS: one MF holding', mfRow.holdings.length);
+  check(mfRow.holdings[0].valueP === Math.round(20.752 * 2900), 'CAS MF: units x AMFI NAV', mfRow.holdings[0].valueP);
+  check(s.partial === false && s.unpriced === 0, 'demat: everything priced', [s.partial, s.unpriced]);
+}
+
+/* ---------- 15. NPS and gold actually show a value once added ---------- */
+{
+  const st: InvState = { ...emptyInvest() };
+  st.nps = { investedP: 500000, valueP: 560000, asOf: '2026-12-20' };
+  st.manual = [
+    { id: 'g1', name: 'Sona', type: 'gold', investedP: 1000000, grams: 2, purity: '22K' },
+    { id: 'g2', name: 'PPF', type: 'ppf', investedP: 2000000, currentP: 2140000 },
+  ];
+  st.goldRate = { p: 1000000, d: '2026-12-22', s: 'GOLDBEES x100' }; // Rs 10,000 a gram
+  const s = summarize(st, '2026-12-22');
+  const nps = s.rows.find((r) => r.kind === 'nps')!;
+  check(nps.holdings.length === 1 && nps.holdings[0].valueP === 560000, 'NPS: value shown', nps.holdings[0]?.valueP);
+  check(nps.holdings[0].gainP === 60000, 'NPS: gain is value minus invested', nps.holdings[0]?.gainP);
+  const gold = s.rows.find((r) => r.kind === 'gold')!;
+  check(gold.holdings.length === 1 && gold.holdings[0].valueP === 1832000, 'gold: 2g 22K at Rs 10,000/g is Rs 18,320', gold.holdings[0]?.valueP);
+  const other = s.rows.find((r) => r.kind === 'other')!;
+  check(other.holdings.length === 1 && other.holdings[0].valueP === 2140000, 'PPF: entered value shown', other.holdings[0]?.valueP);
+  check(s.partial === false, 'nothing left unpriced');
+}
+
+/* ---------- 16. Nothing found means an empty row, never a fake zero ---------- */
+{
+  const s = summarize(emptyInvest(), '2026-12-22');
+  for (const r of s.rows) {
+    check(r.holdings.length === 0 && r.valueP === null, `empty: ${r.kind} row has no holdings and no value`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

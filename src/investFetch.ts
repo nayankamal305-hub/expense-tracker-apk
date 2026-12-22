@@ -1,19 +1,22 @@
-/* Investment sync: reads the mails he already gets (Dhan, bank FD receipts) and pulls free prices.
-   Everything runs on the phone. No key, no login, no server, nothing uploaded. */
+/* Investment sync: reads the mails he already gets (Dhan, CDSL statement, bank FD receipts) and pulls free
+   prices. Everything runs on the phone. No key, no login, no server, nothing uploaded. */
 import { DB } from './types';
 import { getToken } from './google';
 import {
-  InvState,
-  InvLot,
+  InvDemat,
   InvFd,
+  InvLot,
+  InvMfH,
+  InvState,
   emptyInvest,
   isoToday,
   matchAmfi,
+  matchAmfiByIsin,
   mergeFds,
   mergeLots,
   normScheme,
   parseAmfi,
-  parseBhavcopy,
+  parseCas,
   parseDhanAllotment,
   parseDhanSnapshot,
   parseFdText,
@@ -23,14 +26,24 @@ import {
 
 const GAPI = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-/* The FD receipt password is a key, so it stays on this phone only: never in the data file, never in the
-   Google Drive backup the app already makes. */
+/* Two keys are needed to read his PDFs, and both stay on this phone only: never in the data file, never in
+   the Google Drive backup the app already makes.
+   - The CDSL statement (and Dhan's own statement) opens with the PAN in capitals.
+   - A bank FD receipt opens with the bank's own password (SBM: first 4 letters of the name + DDMM). */
 const PASS_KEY = 'et_invest_pdfpass';
+const PAN_KEY = 'et_invest_pan';
+
 export function getPdfPass(): string {
   try { return localStorage.getItem(PASS_KEY) || ''; } catch { return ''; }
 }
 export function setPdfPass(v: string): void {
   try { localStorage.setItem(PASS_KEY, v); } catch { /* ignore */ }
+}
+export function getPan(): string {
+  try { return localStorage.getItem(PAN_KEY) || ''; } catch { return ''; }
+}
+export function setPan(v: string): void {
+  try { localStorage.setItem(PAN_KEY, String(v || '').toUpperCase().trim()); } catch { /* ignore */ }
 }
 
 async function get(url: string, token?: string, timeoutMs = 30000): Promise<Response> {
@@ -65,8 +78,16 @@ function bytesFromB64url(s: string): Uint8Array {
   return out;
 }
 
+interface MailText {
+  text: string;
+  date: string;
+  subject: string;
+  from: string;
+  pdfs: { partId: string; name: string }[];
+}
+
 /** Plain text of a message: the text/plain part if there is one, else the html with tags stripped. */
-async function messageText(token: string, id: string): Promise<{ text: string; date: string; subject: string; from: string; pdfs: { partId: string; name: string }[] }> {
+async function messageText(token: string, id: string): Promise<MailText> {
   const msg = await gget(token, `/messages/${id}?format=full`);
   const head = (msg.payload?.headers || []) as { name: string; value: string }[];
   const h = (n: string) => (head.find((x) => x.name.toLowerCase() === n.toLowerCase())?.value || '');
@@ -123,7 +144,14 @@ async function attachmentBytes(token: string, msgId: string, partId: string): Pr
   }
 }
 
-/** Text of a PDF on the phone. pdf.js is already part of the app (Import statement uses it). */
+function isPasswordError(e: any): boolean {
+  const n = String(e?.name || '');
+  const c = Number(e?.code || 0);
+  return /password/i.test(n) || c === 1 || c === 2;
+}
+
+/** Text of a PDF on the phone, one line per printed row so tables can be read. pdf.js is already part of
+    the app (Import statement uses it). */
 export async function pdfText(data: Uint8Array, password?: string): Promise<string> {
   const pdfjs: any = await import('pdfjs-dist');
   const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
@@ -135,7 +163,21 @@ export async function pdfText(data: Uint8Array, password?: string): Promise<stri
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    text += content.items.map((it: any) => it.str).join(' ') + '\n';
+    const rows = new Map<number, { x: number; s: string }[]>();
+    for (const it of (content.items || []) as any[]) {
+      if (!it.str) continue;
+      const y = Math.round(it.transform[5]);
+      let key: number | null = null;
+      for (const k of rows.keys()) {
+        if (Math.abs(k - y) <= 2) { key = k; break; }
+      }
+      if (key === null) { key = y; rows.set(key, []); }
+      rows.get(key)!.push({ x: it.transform[4], s: it.str });
+    }
+    const ys = Array.from(rows.keys()).sort((a, b) => b - a);
+    for (const y of ys) {
+      text += rows.get(y)!.sort((a, b) => a.x - b.x).map((o) => o.s).join(' ').replace(/\s+/g, ' ').trim() + '\n';
+    }
   }
   return text;
 }
@@ -146,25 +188,38 @@ function ymdMinus(days: number): string {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** NSE end-of-day file for the latest trading day: today, then back up to a week. */
-async function bhavcopy(): Promise<{ by: Record<string, number>; date: string }> {
-  for (let i = 0; i < 2; i++) {
-    const d = ymdMinus(i);
-    try {
-      const r = await get(`https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_${d}.csv`, undefined, 25000);
-      if (!r.ok) continue;
-      const csv = await r.text();
-      const parsed = parseBhavcopy(csv);
-      if (Object.keys(parsed.by).length > 100) return parsed;
-    } catch { /* try the day before */ }
-  }
-  return { by: {}, date: '' };
-}
-
 async function amfi(): Promise<string> {
   const r = await get('https://portal.amfiindia.com/spages/NAVAll.txt', undefined, 60000);
   if (!r.ok) throw new Error(`AMFI ${r.status}`);
   return r.text();
+}
+
+/** NSE symbol for an ISIN or a security name. Yahoo answers an ISIN query for most ETFs and a name query
+    for the rest; only NSE lines are accepted so the price is in rupees. */
+async function yahooSymbol(q: string): Promise<string> {
+  try {
+    const r = await get(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=8&newsCount=0`, undefined, 15000);
+    if (!r.ok) return '';
+    const j = await r.json();
+    const quotes = (j?.quotes || []) as any[];
+    for (const x of quotes) {
+      const s = String(x?.symbol || '');
+      if (/\.NS$/i.test(s)) return s.replace(/\.NS$/i, '').toUpperCase();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+async function yahooPrice(sym: string): Promise<number> {
+  try {
+    const r = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}.NS?range=1d&interval=1d`, undefined, 20000);
+    if (!r.ok) return 0;
+    return parseYahoo(await r.json());
+  } catch {
+    return 0;
+  }
 }
 
 export interface InvestRun {
@@ -173,6 +228,7 @@ export interface InvestRun {
   lots: number;
   fds: number;
   priced: number;
+  demat: number;
 }
 
 /** Read new investment mails and refresh prices. Safe to call on every app open: it skips work done today. */
@@ -181,19 +237,29 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
   const today = isoToday();
   const last = st.lastRun ? Date.parse(st.lastRun) : 0;
   if (!force && last && Date.now() - last < 6 * 3600 * 1000) {
-    return { ok: true, msg: 'Already updated today', lots: st.lots.length, fds: st.fds.length, priced: Object.keys(st.prices).length };
+    return { ok: true, msg: 'Already updated today', lots: st.lots.length, fds: st.fds.length, priced: Object.keys(st.prices).length, demat: (st.demat || []).length };
   }
 
+  const pan = getPan();
   const accounts = Array.from(new Set([db.googleEmail, ...(db.gmailAccounts || [])].filter(Boolean) as string[]));
   let lots: InvLot[] = st.lots.slice();
   let fds: InvFd[] = st.fds.slice();
   let snap = st.snap;
-  let needPass = st.needPass;
+  let needPass = false;
+  let needPan = !pan;
+  const lockedBanks: string[] = [];
+  let demat: InvDemat[] = (st.demat || []).slice();
+  let mfH: InvMfH[] = (st.mfH || []).slice();
+  let casAt = st.casAt || '';
+  let casMsg = st.casMsg || '';
+  let casMsgId = st.casMsgId || '';
   const notes: string[] = [];
 
   for (const acc of accounts) {
     const token = await getToken(acc).catch(() => null);
     if (!token) continue;
+
+    /* Dhan: the weekly portfolio total and every "units allotted" mail. */
     try {
       const ids = await searchIds(token, 'from:no-reply@dhan.co (subject:"units allotted" OR subject:"Weekly Portfolio Analysis")', 40);
       for (const id of ids) {
@@ -209,8 +275,52 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
     } catch (e: any) {
       notes.push(`Dhan mails: ${e?.message || e}`);
     }
+
+    /* The CDSL statement is the only file that lists what he holds, symbol by symbol. */
+    if (pan) {
+      try {
+        const ids = await searchIds(token, 'subject:"Consolidated Account Statement"', 6);
+        /* the newest statement mail is read once: same mail id means nothing new to download */
+        const fresh = ids.length > 0 && !(ids[0] === casMsgId && demat.length);
+        if (!ids.length) {
+          if (!casMsg) casMsg = 'CDSL statement mail mein nahi mila';
+        } else if (!fresh) {
+          needPan = false;
+        }
+        let got = false;
+        for (const id of fresh ? ids.slice(0, 3) : []) {
+          const m = await messageText(token, id);
+          if (!m.pdfs.length) continue;
+          const bytes = await attachmentBytes(token, id, m.pdfs[0].partId);
+          if (!bytes) continue;
+          let text = '';
+          try {
+            text = await pdfText(bytes, pan);
+          } catch (e: any) {
+            if (isPasswordError(e)) { needPan = true; casMsg = 'CDSL statement ka password PAN hi hota hai — PAN check karo'; }
+            continue;
+          }
+          const cas = parseCas(text);
+          if (!cas) continue;
+          got = true;
+          if (!casAt || cas.asOn >= casAt) {
+            casAt = cas.asOn;
+            demat = cas.demat;
+            mfH = cas.mf;
+            casMsg = '';
+            casMsgId = id;
+          }
+          break;
+        }
+        if (got) needPan = false;
+      } catch (e: any) {
+        notes.push(`CDSL: ${e?.message || e}`);
+      }
+    }
+
+    /* Bank FD receipts: locked PDFs ask for the bank's own password. */
     try {
-      const ids = await searchIds(token, 'subject:("Fixed Deposit Receipt" OR "Fixed Deposit E-receipt" OR "FD Receipt" OR "Term Deposit Receipt")', 12);
+      const ids = await searchIds(token, 'subject:("Fixed Deposit Receipt" OR "Fixed Deposit E-receipt" OR "FD Receipt" OR "Term Deposit Receipt" OR "FD Certificate")', 12);
       for (const id of ids) {
         const m = await messageText(token, id);
         if (!m.pdfs.length) continue;
@@ -218,10 +328,21 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
         const bytes = await attachmentBytes(token, id, m.pdfs[0].partId);
         if (!bytes) continue;
         let text = '';
-        try {
-          text = await pdfText(bytes, getPdfPass());
-        } catch (e: any) {
-          if (String(e?.name || '').toLowerCase().indexOf('password') >= 0) { needPass = true; continue; }
+        let opened = false;
+        for (const pw of [getPdfPass(), pan]) {
+          if (!pw) continue;
+          try {
+            text = await pdfText(bytes, pw);
+            opened = true;
+            break;
+          } catch (e: any) {
+            if (!isPasswordError(e)) break;
+          }
+        }
+        if (!opened) {
+          needPass = true;
+          const b = bank.split('.')[0].toUpperCase();
+          if (!lockedBanks.includes(b)) lockedBanks.push(b);
           continue;
         }
         const fd = parseFdText(text, bank.split('.')[0].toUpperCase(), 'Bank mail');
@@ -232,57 +353,99 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
     }
   }
 
-  /* prices */
+  /* ---------- prices ---------- */
   const prices = { ...st.prices };
+  const symMap: Record<string, string> = { ...(st.symMap || {}) };
   let navAt = st.navAt;
+
+  const mfIsins = mfH.map((h) => h.isin).filter(Boolean);
   const mfNames = Array.from(new Set(lots.filter((l) => l.kind === 'mf').map((l) => l.name)));
-  if (mfNames.length && navAt !== today) {
+  if ((mfIsins.length || mfNames.length) && navAt !== today) {
     try {
       const rows = parseAmfi(await amfi());
       let hit = 0;
-      for (const name of mfNames) {
-        const row = matchAmfi(name, rows);
-        if (row) {
-          prices['MF:' + normScheme(name)] = { p: toPaise(row.nav), d: row.date || today, s: 'AMFI ' + row.code };
-          hit++;
-        }
+      for (let i = 0; i < mfH.length; i++) {
+        const h = mfH[i];
+        const row = matchAmfiByIsin(h.isin, rows) || matchAmfi(h.name, rows);
+        if (!row) continue;
+        prices['MF:' + h.isin] = { p: toPaise(row.nav), d: row.date || today, s: 'AMFI ' + row.code };
+        if (!h.srcName) mfH[i] = { ...h, srcName: `${row.name} ${row.plan} ${row.option}`.replace(/\s+/g, ' ').trim() };
+        hit++;
+      }
+      for (let i = 0; i < lots.length; i++) {
+        const l = lots[i];
+        if (l.kind !== 'mf') continue;
+        const row = matchAmfi(l.name, rows);
+        if (!row) continue;
+        prices['MF:' + normScheme(l.name)] = { p: toPaise(row.nav), d: row.date || today, s: 'AMFI ' + row.code };
+        if (row.isin && !l.isin) lots[i] = { ...l, isin: row.isin };
+        if (row.isin) prices['MF:' + row.isin] = { p: toPaise(row.nav), d: row.date || today, s: 'AMFI ' + row.code };
+        hit++;
       }
       if (hit) navAt = today;
-      if (hit < mfNames.length) notes.push(`${mfNames.length - hit} scheme not found in AMFI`);
+      const want = mfH.length + mfNames.length;
+      if (hit < want) notes.push(`${want - hit} scheme AMFI mein nahi mila`);
     } catch (e: any) {
       notes.push(`AMFI: ${e?.message || e}`);
     }
   }
 
-  /* Per symbol: Yahoo first (a few KB, works from any network), the official NSE close as the fallback.
-     NSE's archive 404s from some networks and is a 405 KB download, so it is only fetched when needed. */
-  const symbols = Array.from(new Set(lots.filter((l) => l.kind !== 'mf' && l.symbol).map((l) => (l.symbol as string).toUpperCase())));
-  if (symbols.length) {
-    let bh: { by: Record<string, number>; date: string } | null = null;
-    for (const sym of symbols) {
-      let done = false;
-      try {
-        const r = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}.NS?range=1d&interval=1d`, undefined, 20000);
-        if (r.ok) {
-          const p = parseYahoo(await r.json());
-          if (p) { prices['EQ:' + sym] = { p, d: today, s: 'Yahoo' }; done = true; }
-        }
-      } catch { /* fall through to NSE */ }
-      if (done) continue;
-      if (!bh) bh = await bhavcopy();
-      if (bh.by[sym]) prices['EQ:' + sym] = { p: bh.by[sym], d: bh.date || today, s: 'NSE close' };
+  /* Per symbol: the CDSL statement gives the units, Yahoo gives today's price (NSE lines only). */
+  for (const d of demat) {
+    if (!d.units) continue;
+    if (d.kind === 'bond') continue;
+    if (!symMap[d.isin]) {
+      let sym = await yahooSymbol(d.isin);
+      if (!sym && d.name) sym = await yahooSymbol(d.name);
+      if (sym) symMap[d.isin] = sym;
     }
+    const sym = symMap[d.isin];
+    if (!sym) continue;
+    const have = prices['EQ:' + sym];
+    if (have && have.d === today && have.p > 0) continue;
+    const p = await yahooPrice(sym);
+    if (p) prices['EQ:' + sym] = { p, d: today, s: 'Yahoo' };
+  }
+  demat = demat.map((d) => ({ ...d, sym: symMap[d.isin] || d.sym }));
+
+  /* Gold per gram: the gold ETF trades near 1/100th of a gram, so its price x 100 is a fair estimate. */
+  let goldRate = st.goldRate;
+  if (!goldRate || goldRate.d !== today) {
+    const p = await yahooPrice('GOLDBEES');
+    if (p) goldRate = { p: p * 100, d: today, s: 'GOLDBEES x100' };
   }
 
-  const next: InvState = { ...st, lots, fds, snap, prices, navAt, needPass, lastRun: new Date().toISOString() };
+  const next: InvState = {
+    ...st,
+    lots,
+    fds,
+    snap,
+    prices,
+    symMap,
+    goldRate,
+    demat,
+    mfH,
+    casAt,
+    casMsg,
+    casMsgId,
+    navAt,
+    needPass,
+    needPan,
+    lockedBanks,
+    lastRun: new Date().toISOString(),
+  };
   const bits: string[] = [];
-  bits.push(`${lots.length} investment${lots.length === 1 ? '' : 's'}`);
+  if (demat.length) bits.push(`${demat.filter((d) => d.units).length} demat holdings`);
+  if (mfH.length) bits.push(`${mfH.length} MF schemes`);
+  else if (lots.length) bits.push(`${lots.length} investment${lots.length === 1 ? '' : 's'}`);
   if (fds.length) bits.push(`${fds.length} FD`);
   if (snap) bits.push('Dhan total');
+  if (needPan) bits.push('PAN chahiye');
+  if (needPass) bits.push('FD password chahiye');
   if (notes.length) bits.push(notes[0]);
   next.lastMsg = bits.join(' · ');
   save((d) => ({ ...d, invest: next }));
-  return { ok: true, msg: next.lastMsg, lots: lots.length, fds: fds.length, priced: Object.keys(prices).length };
+  return { ok: true, msg: next.lastMsg, lots: lots.length, fds: fds.length, priced: Object.keys(prices).length, demat: demat.length };
 }
 
 export function investState(db: DB): InvState {
