@@ -1,3 +1,5 @@
+import type { InvState } from './invest';
+
 export type TxnKind = 'expense' | 'income' | 'transfer'; // transfer = between the user's own accounts: shown in history, never counted as spending or income
 export type Period = 'month' | 'quarter' | 'year' | 'all';
 
@@ -174,6 +176,7 @@ export interface DB {
   groups: SplitGroup[];
   trackers: Tracker[];
   loans?: Loan[];
+  invest?: InvState; // Investments tab: holdings read from mails, prices, manual entries
 }
 
 export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [

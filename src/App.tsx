@@ -48,6 +48,7 @@ import { noteMailStatus, applyUpgrades, syncGmailAccount, getLoginEmail, tokenSt
 import { autoSync, SmsInbox } from './autosync';
 import { drainBills, addBills, reconcileBills } from './bills';
 import { HomeScreen, AnalyseScreen, HistoryScreen, BillsScreen, MoreScreen, Ctx } from './screens';
+import { InvestScreen } from './investScreen';
 import {
   SmsScreen,
   EmailScreen,
@@ -60,7 +61,7 @@ import {
   captureReceipt,
 } from './moreScreens';
 
-type Tab = 'home' | 'analyse' | 'history' | 'bills' | 'more';
+type Tab = 'home' | 'analyse' | 'history' | 'bills' | 'invest' | 'more';
 
 export default function App() {
   const [db, setDb] = useState<DB>(() => postDueRecurring(loadDB()));
@@ -363,6 +364,7 @@ export default function App() {
       {screen === null && tab === 'analyse' && <AnalyseScreen ctx={ctx} />}
       {screen === null && tab === 'history' && <HistoryScreen ctx={ctx} />}
       {screen === null && tab === 'bills' && <BillsScreen ctx={ctx} />}
+      {screen === null && tab === 'invest' && <InvestScreen db={db} update={update} />}
       {screen === null && tab === 'more' && <MoreScreen ctx={ctx} />}
 
       {screen === 'sms' && <SmsScreen ctx={moreCtx} />}
@@ -396,6 +398,7 @@ export default function App() {
         <button className={tab === 'analyse' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('analyse'); setScreen(null); }}>📊<span>Analyse</span></button>
         <button className="nav-add" onClick={() => { setPrefill(undefined); setEditing(null); setShowAdd(true); }}>+</button>
         <button className={tab === 'history' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('history'); setScreen(null); }}>🕘<span>History</span></button>
+        <button className={tab === 'invest' && screen === null ? 'nav-on' : ''} onClick={() => { setTab('invest'); setScreen(null); }}>💼<span>Invest</span></button>
         <button className={tab === 'more' || screen !== null ? 'nav-on' : ''} onClick={() => { setTab('more'); setScreen(null); }}>☰<span>More</span></button>
       </nav>
 
