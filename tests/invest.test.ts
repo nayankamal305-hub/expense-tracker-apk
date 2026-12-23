@@ -11,6 +11,7 @@ import {
   parseDhanAllotment,
   parseDhanSnapshot,
   parseFdText,
+  isPdfPart,
   parseCas,
   parseNpsNav,
   parseYahoo,
@@ -378,6 +379,15 @@ amount
   for (const r of s.rows) {
     check(r.holdings.length === 0 && r.valueP === null, `empty: ${r.kind} row has no holdings and no value`);
   }
+}
+
+/* ---------- 17. A PDF attachment is recognised by its name, not only its declared type ---------- */
+{
+  check(isPdfPart('application/pdf', 'a.pdf'), 'pdf: declared type');
+  check(isPdfPart('bin', 'SEP2026_AA76712069_TXN.pdf'), 'pdf: CDSL sends the statement as "bin"');
+  check(isPdfPart('application/octet-stream', 'FD.PDF'), 'pdf: octet-stream with a .pdf name');
+  check(!isPdfPart('image/jpeg', 'photo.jpg'), 'not a pdf: a photo');
+  check(!isPdfPart('bin', ''), 'not a pdf: an unnamed binary part');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

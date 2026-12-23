@@ -121,7 +121,10 @@ export function InvestScreen({ db, update }: { db: DB; update: (fn: (d: DB) => D
   }
 
   useEffect(() => {
+    /* first open after install: fetch quietly. The first open after a PAN is saved is fetched even when
+       today's run already happened, or the 6-hour guard would skip it and the tab would stay empty. */
     if (!st.lastRun) void run(false);
+    else if (getPan() && !st.casAt) void run(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -129,8 +132,9 @@ export function InvestScreen({ db, update }: { db: DB; update: (fn: (d: DB) => D
     const v = panInput.trim().toUpperCase();
     if (v.length !== 10) { setMsg('PAN 10 akshar ka hota hai, jaise ABCDE1234F.'); return; }
     setPan(v);
-    setMsg('PAN save ho gaya (sirf is phone par). Ab Refresh dabao.');
+    setMsg('PAN save ho gaya (sirf is phone par). Ab data laa raha hoon…');
     setSheet(null);
+    void run(true);
   }
 
   function savePass() {
@@ -300,7 +304,7 @@ export function InvestScreen({ db, update }: { db: DB; update: (fn: (d: DB) => D
         <button className="btn-small" style={{ marginTop: 8 }} onClick={savePan}>PAN save karo</button>
       </div>
 
-      {needPass && !hasPass && (
+      {(needPass || !hasPass) && (
         <div className="card">
           <div className="card-title">FD receipt ka password</div>
           <div className="sub">
@@ -391,6 +395,16 @@ export function InvestScreen({ db, update }: { db: DB; update: (fn: (d: DB) => D
             <input value={form.current} onChange={(e) => setForm({ ...form, current: e.target.value })} placeholder={form.type === 'gold' ? 'Aaj ki value (Rs) — optional, khaali chhodo to gold rate se' : 'Aaj ki value (Rs) — optional'} inputMode="decimal" style={{ width: '100%', padding: 10, borderRadius: 10, border: '1px solid #2c2c2c', background: '#101412', color: '#fff', marginBottom: 8 }} />
             <button className="btn-primary" onClick={addManual}>{editId ? 'Save' : 'Add'}</button>
             <button className="btn-ghost" onClick={() => { setSheet(null); setEditId(null); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {(st.lastSteps || []).length > 0 && (
+        <div className="card">
+          <div className="card-title">Pichhli fetch</div>
+          <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{(st.lastSteps || []).join('\n')}</div>
+          <div className="sub" style={{ marginTop: 6 }}>
+            {st.lastRun ? 'Kab: ' + new Date(st.lastRun).toLocaleString() : ''}
           </div>
         </div>
       )}

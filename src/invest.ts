@@ -111,6 +111,7 @@ export interface InvState {
   casAt?: string;
   casMsg?: string;
   casMsgId?: string;
+  lastSteps?: string[];
   symMap?: Record<string, string>;
   goldRate?: InvPrice;
 }
@@ -565,6 +566,14 @@ export interface CasResult {
   mf: InvMfH[];
   dematValueP: number;
   mfValueP: number;
+}
+
+/** A mail attachment is a PDF when its declared type says so, or when its file name ends in .pdf.
+    CDSL sends the statement as "bin" and some banks as application/octet-stream, so the name decides too. */
+export function isPdfPart(mime: string, name: string): boolean {
+  const m = String(mime || '').toLowerCase().trim();
+  if (m === 'application/pdf' || m === 'application/x-pdf') return true;
+  return /\.pdf$/i.test(String(name || '').trim());
 }
 
 /** Read a CDSL CAS. Returns null when the text is not a CAS (or the password was wrong and it came out empty). */

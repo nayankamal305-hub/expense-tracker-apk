@@ -2,6 +2,7 @@
    prices. Everything runs on the phone. No key, no login, no server, nothing uploaded. */
 import { DB } from './types';
 import { getToken } from './google';
+import { loadPdfJs } from './pdfjs';
 import {
   InvDemat,
   InvFd,
@@ -20,6 +21,7 @@ import {
   parseDhanAllotment,
   parseDhanSnapshot,
   parseFdText,
+  isPdfPart,
   parseYahoo,
   toPaise,
 } from './invest';
@@ -97,7 +99,7 @@ async function messageText(token: string, id: string): Promise<MailText> {
   const walk = async (p: any) => {
     if (!p) return;
     const mt = String(p.mimeType || '').toLowerCase();
-    if (mt === 'application/pdf') {
+    if (isPdfPart(mt, String(p.filename || ''))) {
       const name = (p.filename || 'statement.pdf') as string;
       const partId = String(p.partId || '');
       if (partId) pdfs.push({ partId, name });
@@ -153,9 +155,7 @@ function isPasswordError(e: any): boolean {
 /** Text of a PDF on the phone, one line per printed row so tables can be read. pdf.js is already part of
     the app (Import statement uses it). */
 export async function pdfText(data: Uint8Array, password?: string): Promise<string> {
-  const pdfjs: any = await import('pdfjs-dist');
-  const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const pdfjs = await loadPdfJs();
   const params: any = { data };
   if (password) params.password = password;
   const pdf = await pdfjs.getDocument(params).promise;
@@ -253,11 +253,13 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
   let casAt = st.casAt || '';
   let casMsg = st.casMsg || '';
   let casMsgId = st.casMsgId || '';
+  const steps: string[] = [];
   const notes: string[] = [];
 
+  if (!accounts.length) steps.push('Koi Gmail account set nahi hai (login karo)');
   for (const acc of accounts) {
     const token = await getToken(acc).catch(() => null);
-    if (!token) continue;
+    if (!token) { steps.push('Gmail login nahi chala: ' + acc); continue; }
 
     /* Dhan: the weekly portfolio total and every "units allotted" mail. */
     try {
@@ -277,9 +279,11 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
     }
 
     /* The CDSL statement is the only file that lists what he holds, symbol by symbol. */
+    if (!pan) steps.push('PAN nahi hai, statement nahi khol sakte');
     if (pan) {
       try {
         const ids = await searchIds(token, 'subject:"Consolidated Account Statement"', 6);
+        steps.push(`CAS mail: ${ids.length} mila`);
         /* the newest statement mail is read once: same mail id means nothing new to download */
         const fresh = ids.length > 0 && !(ids[0] === casMsgId && demat.length);
         if (!ids.length) {
@@ -290,18 +294,20 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
         let got = false;
         for (const id of fresh ? ids.slice(0, 3) : []) {
           const m = await messageText(token, id);
-          if (!m.pdfs.length) continue;
+          if (!m.pdfs.length) { steps.push('CAS mail mein PDF attachment nahi mila'); continue; }
           const bytes = await attachmentBytes(token, id, m.pdfs[0].partId);
-          if (!bytes) continue;
+          if (!bytes) { steps.push('CAS PDF download nahi hua'); continue; }
           let text = '';
           try {
             text = await pdfText(bytes, pan);
           } catch (e: any) {
-            if (isPasswordError(e)) { needPan = true; casMsg = 'CDSL statement ka password PAN hi hota hai — PAN check karo'; }
+            if (isPasswordError(e)) { needPan = true; casMsg = 'CDSL statement ka password PAN hi hota hai — PAN check karo'; steps.push('CAS PDF: password galat'); }
+            else steps.push('CAS PDF nahi khula: ' + String(e?.message || e).slice(0, 90));
             continue;
           }
           const cas = parseCas(text);
-          if (!cas) continue;
+          if (!cas) { steps.push('CAS PDF khula par holdings nahi mile'); continue; }
+          steps.push(`CAS khula: ${cas.demat.length} demat, ${cas.mf.length} MF`);
           got = true;
           if (!casAt || cas.asOn >= casAt) {
             casAt = cas.asOn;
@@ -323,10 +329,10 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
       const ids = await searchIds(token, 'subject:("Fixed Deposit Receipt" OR "Fixed Deposit E-receipt" OR "FD Receipt" OR "Term Deposit Receipt" OR "FD Certificate")', 12);
       for (const id of ids) {
         const m = await messageText(token, id);
-        if (!m.pdfs.length) continue;
+        if (!m.pdfs.length) { steps.push('FD mail mein PDF attachment nahi mila'); continue; }
         const bank = (m.from.match(/@([\w.-]+)/)?.[1] || 'bank').replace(/^mail\.|^www\./, '');
         const bytes = await attachmentBytes(token, id, m.pdfs[0].partId);
-        if (!bytes) continue;
+        if (!bytes) { steps.push('FD PDF download nahi hua'); continue; }
         let text = '';
         let opened = false;
         for (const pw of [getPdfPass(), pan]) {
@@ -343,10 +349,12 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
           needPass = true;
           const b = bank.split('.')[0].toUpperCase();
           if (!lockedBanks.includes(b)) lockedBanks.push(b);
+          steps.push(`FD PDF locked: ${b}`);
           continue;
         }
         const fd = parseFdText(text, bank.split('.')[0].toUpperCase(), 'Bank mail');
-        if (fd) fds = mergeFds(fds, [fd]);
+        if (fd) { fds = mergeFds(fds, [fd]); steps.push('FD receipt khula: ' + fd.no); }
+        else steps.push('FD PDF khula par receipt nahi padhi');
       }
     } catch (e: any) {
       notes.push(`FD mails: ${e?.message || e}`);
@@ -382,6 +390,7 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
         if (row.isin) prices['MF:' + row.isin] = { p: toPaise(row.nav), d: row.date || today, s: 'AMFI ' + row.code };
         hit++;
       }
+      steps.push(`AMFI: ${hit} NAV mile`);
       if (hit) navAt = today;
       const want = mfH.length + mfNames.length;
       if (hit < want) notes.push(`${want - hit} scheme AMFI mein nahi mila`);
@@ -405,6 +414,7 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
     if (have && have.d === today && have.p > 0) continue;
     const p = await yahooPrice(sym);
     if (p) prices['EQ:' + sym] = { p, d: today, s: 'Yahoo' };
+    else steps.push('price nahi mila: ' + sym);
   }
   demat = demat.map((d) => ({ ...d, sym: symMap[d.isin] || d.sym }));
 
@@ -432,6 +442,7 @@ export async function refreshInvest(db: DB, save: (fn: (d: DB) => DB) => void, f
     needPass,
     needPan,
     lockedBanks,
+    lastSteps: steps.slice(0, 12),
     lastRun: new Date().toISOString(),
   };
   const bits: string[] = [];

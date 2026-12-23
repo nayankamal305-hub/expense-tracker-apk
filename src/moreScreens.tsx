@@ -14,6 +14,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Geolocation } from '@capacitor/geolocation';
+import { loadPdfJs } from './pdfjs';
 
 export interface MoreCtx {
   db: DB;
@@ -198,9 +199,7 @@ export function ImportScreen({ ctx }: { ctx: MoreCtx }) {
       } else if (/\.xlsx?$/i.test(f.name)) {
         parsed = await parseExcelFile(await f.arrayBuffer());
       } else if (/\.pdf$/i.test(f.name)) {
-        const pdfjs: any = await import('pdfjs-dist');
-        const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+        const pdfjs = await loadPdfJs();
         const buf = await f.arrayBuffer();
         const pdf = await pdfjs.getDocument({ data: buf }).promise;
         let text = '';
