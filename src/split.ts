@@ -71,12 +71,90 @@ export function settledConflict(
   money: (n: number) => string,
 ): string | null {
   for (const o of before || []) {
-    if (!o.settled) continue;
+    const paid = paidOf(o);
+    if (!(paid > 0)) continue;
     const n = after.find((x) => x.name === o.name && (x.phone || '') === (o.phone || ''));
-    if (!n) return `${o.name} is marked settled (${money(o.share)}). Removing that person would lose the amount already paid, so this change is not saved.`;
-    if (Math.round(n.share * 100) !== Math.round(o.share * 100)) return `${o.name} is marked settled at ${money(o.share)}. This change makes it ${money(n.share)}, and the amount already paid would be lost, so it is not saved.`;
+    if (!n) return `${o.name} has already paid ${money(paid)}. Removing that person would lose the amount already paid, so this change is not saved.`;
+    if (Math.round(n.share * 100) !== Math.round(p2(o.share))) return `${o.name} has already paid ${money(paid)} of ${money(o.share)}. Changing their part now would move money that is already paid, so it is not saved.`;
   }
   return null;
+}
+
+/* ---------- Money that came back: a share can be paid in parts ---------- */
+const p2 = (n: number) => Math.round((isFinite(n) ? n : 0) * 100);
+
+/** How much of this share has actually come back. A share marked settled before part payments existed
+    counts as fully paid, so old data reads exactly as it always did. */
+export function paidOf(s: Pick<SplitShare, 'share' | 'settled' | 'paid'>): number {
+  const share = Math.max(0, p2(s.share));
+  const p = p2(Number(s.paid) || 0);
+  const v = p > 0 ? p : (s.settled ? share : 0);
+  return Math.max(0, Math.min(share, v)) / 100;
+}
+
+/** What is still owed on this share. */
+export function remainingOf(s: Pick<SplitShare, 'share' | 'settled' | 'paid'>): number {
+  return Math.max(0, p2(s.share) - p2(paidOf(s))) / 100;
+}
+
+export interface SettleLine {
+  txnId: string;
+  date: string;
+  merchant: string;
+  share: number; // their part of that bill
+  paidBefore: number;
+  applied: number; // how much of the money received goes on this bill
+  paidAfter: number;
+  closes: boolean; // this bill's share is now fully paid
+}
+
+/** Spread an amount received over that person's open splits, oldest bill first. Never touches a share
+    that is already settled, and never applies more than what is still owed on each bill. */
+export function planSettle(rows: PersonSplitRow[], amount: number): { lines: SettleLine[]; applied: number; left: number } {
+  const oldest = rows.slice().sort((a, b) =>
+    (a.date + ' ' + (a.time || '00:00')).localeCompare(b.date + ' ' + (b.time || '00:00')) || a.createdAt - b.createdAt);
+  const total = Math.max(0, p2(amount));
+  let left = total;
+  const lines: SettleLine[] = [];
+  for (const r of oldest) {
+    const share = p2(r.share);
+    const before = p2(r.paid);
+    const rest = share - before;
+    if (rest <= 0) continue;
+    if (left <= 0) break;
+    const applied = Math.min(rest, left);
+    left -= applied;
+    lines.push({
+      txnId: r.id,
+      date: r.date,
+      merchant: r.merchant,
+      share: share / 100,
+      paidBefore: before / 100,
+      applied: applied / 100,
+      paidAfter: (before + applied) / 100,
+      closes: before + applied >= share,
+    });
+  }
+  return { lines, applied: (total - left) / 100, left: left / 100 };
+}
+
+/** Write a settle plan into the transactions. Only that person's shares move, and only by the amount
+    the plan says: a bill the plan did not touch stays exactly as it was. */
+export function applySettle(txns: Txn[], name: string, lines: SettleLine[]): Txn[] {
+  const by = new Map(lines.map((l) => [l.txnId, l]));
+  if (!by.size) return txns;
+  return txns.map((t) => {
+    const l = by.get(t.id);
+    if (!l || !t.splits) return t;
+    let changed = false;
+    const splits = t.splits.map((s) => {
+      if (s.name !== name) return s;
+      if (p2(paidOf(s)) !== p2(l.paidBefore)) return s; // the bill moved since the plan was made
+      changed = true;
+      return { ...s, paid: l.paidAfter, settled: l.closes };
+    });
+    return changed ? { ...t, splits } : t;
+  });
 }
 
 /* ---------- One person, every split: what each bill was, their part, your part ---------- */
@@ -91,6 +169,8 @@ export interface PersonSplitRow {
   share: number; // that person's part
   mine: number; // your own part of the same bill
   settled: boolean;
+  paid: number; // how much of their part has come back
+  remaining: number; // what is still owed on this bill
   pub?: boolean;
   phone?: string;
 }
@@ -113,6 +193,8 @@ export function personSplitRows(txns: Txn[], name: string): PersonSplitRow[] {
       share: s.share,
       mine: Math.max(0, Math.round((t.amount - others) * 100) / 100),
       settled: !!s.settled,
+      paid: paidOf(s),
+      remaining: remainingOf(s),
       pub: s.pub,
       phone: s.phone,
     });
@@ -133,7 +215,10 @@ export function personSplitSummary(rows: PersonSplitRow[]): PersonSplitSummary {
   let total = 0, due = 0, settled = 0, dueCount = 0, settledCount = 0;
   for (const r of rows) {
     total += r.share;
-    if (r.settled) { settled += r.share; settledCount++; } else { due += r.share; dueCount++; }
+    const paid = paidOf(r);
+    const rem = Math.max(0, p2(r.share) - p2(paid)) / 100;
+    if (rem > 0) { due += rem; dueCount++; }
+    if (paid > 0) { settled += paid; settledCount++; }
   }
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return { count: rows.length, total: r2(total), dueCount, due: r2(due), settledCount, settled: r2(settled) };

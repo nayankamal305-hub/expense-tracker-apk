@@ -54,3 +54,57 @@ export function buildPdf(title: string, lines: string[], cols: PdfCol[], rows: s
   const bytes = new Uint8Array(out.length); for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
   return bytes;
 }
+
+/* ---------- Image pages ----------
+   Hindi cannot be written with the built-in Latin fonts above, so those pages are drawn on the phone
+   (canvas does the Devanagari shaping) and embedded here as one JPEG per page, same paper size. */
+export interface PdfImagePage {
+  jpeg: Uint8Array;
+  pw: number; // the image's own pixels
+  ph: number;
+  w: number; // how big it sits on the page, in points
+  h: number;
+}
+
+export function buildPdfImages(pages: PdfImagePage[], title = ''): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let len = 0;
+  const put = (b: Uint8Array) => { chunks.push(b); len += b.length; };
+  const putS = (s: string) => {
+    const b = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;
+    put(b);
+  };
+  const offsets: Record<number, number> = {};
+  const startObj = (n: number) => { offsets[n] = len; putS(`${n} 0 obj\n`); };
+  const endObj = () => putS('\nendobj\n');
+
+  const n = Math.max(1, pages.length);
+  putS('%PDF-1.4\n');
+  startObj(1); putS('<< /Type /Catalog /Pages 2 0 R >>'); endObj();
+  startObj(2); putS(`<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] /Count ${n} >>`); endObj();
+  pages.forEach((p, i) => {
+    const page = 3 + i * 3, content = 4 + i * 3, image = 5 + i * 3;
+    startObj(page);
+    putS(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.w} ${p.h}] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${content} 0 R >>`);
+    endObj();
+    const ops = `q\n${p.w} 0 0 ${p.h} 0 0 cm\n/Im0 Do\nQ\n`;
+    startObj(content); putS(`<< /Length ${ops.length} >>\nstream\n${ops}endstream`); endObj();
+    startObj(image);
+    putS(`<< /Type /XObject /Subtype /Image /Width ${Math.round(p.pw)} /Height ${Math.round(p.ph)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`);
+    put(p.jpeg);
+    putS('\nendstream');
+    endObj();
+  });
+  const last = 3 + (pages.length - 1) * 3 + 2;
+  const xref = len;
+  const total = last + 1;
+  let xr = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) xr += String(offsets[i] ?? 0).padStart(10, '0') + ' 00000 n \n';
+  putS(xr);
+  putS(`trailer\n<< /Size ${total} /Root 1 0 R${title ? ` /Info << /Title (${esc(title)}) /Producer (Expense Tracker) >>` : ''} >>\nstartxref\n${xref}\n%%EOF`);
+  const out = new Uint8Array(len);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}

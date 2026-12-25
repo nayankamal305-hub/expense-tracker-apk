@@ -8,6 +8,7 @@ export interface SplitShare {
   phone?: string;
   share: number;
   settled: boolean;
+  paid?: number; // how much of this share has actually come back (rupees); a share settles when paid reaches share
   pub?: boolean; // Public: friend is told their running due on WhatsApp. Private (default): only you see it.
 }
 

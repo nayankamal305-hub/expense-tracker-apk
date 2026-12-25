@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Share } from '@capacitor/share';
 import { DB, SplitShare, SplitGroup, Txn } from './types';
 import { INCOME_CATEGORIES } from './types';
-import { cleanText, cmpNewest, allCategories, incomeCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf } from './store';
+import { cleanText, cmpNewest, allCategories, incomeCategories, fmtINR, fmtTime, uid, categoryColor, dayLabel, timeOf, todayStr } from './store';
 import { shortDesc } from './parse';
 import { CatIcon, NewCategorySheet } from './cat';
 import { pushPayment, phone10 } from './cloud';
@@ -10,7 +10,9 @@ import { SmsInbox, isNative } from './autosync';
 import { isDup, ingestFields } from './dedupe';
 import { restoreMerge } from './store';
 import { Thumb, ReceiptViewer } from './receiptsScreen';
-import { allocateSplit, detectMode, splitWeights, setupShares, personSplitRows, personSplitSummary } from './split';
+import { allocateSplit, detectMode, splitWeights, setupShares, personSplitRows, personSplitSummary, paidOf, remainingOf, planSettle, applySettle } from './split';
+import { splitPdfModel, buildSplitPdf, shareSplitPdf } from './splitPdf';
+import type { SplitLang } from './splitPdf';
 import { formatMoney } from './currency';
 import type { SplitMode, SplitChoice } from './split';
 import { getMailStatus, MailStatus, applyUpgrades, bgStatus, getLoginEmail, loginWithGoogle, logoutGoogle, googleSignIn, tokenState, syncGmailAccount, backupToDrive, restoreFromDrive, ensureLoginToken, reconnectList, reconnectAccount } from './google';
@@ -361,9 +363,11 @@ export function SplitSetup({ amount, members, onClose, onSave }: { amount: numbe
 export function duesFor(db: DB, name: string, onlyPublic: boolean) {
   let total = 0; const items: string[] = []; let phone: string | undefined;
   for (const t of [...db.txns].sort(cmpNewest)) for (const s of t.splits || []) {
-    if (s.name !== name || s.settled || s.share <= 0) continue;
+    if (s.name !== name || s.share <= 0) continue;
+    const rem = remainingOf(s);
+    if (!(rem > 0)) continue;
     if (onlyPublic && !s.pub) continue;
-    total += s.share; items.push(`${t.date.slice(5).split('-').reverse().join('/')} ${t.merchant} ${fmtINR(s.share)}`);
+    total += rem; items.push(`${t.date.slice(5).split('-').reverse().join('/')} ${t.merchant} ${fmtINR(rem)}`);
     phone = phone || s.phone;
   }
   return { total: round2(total), items, phone };
@@ -445,12 +449,16 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
   const { db } = ctx;
   const [msg, setMsg] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [settleFor, setSettleFor] = useState<string | null>(null);
   const people = useMemo<FriendLine[]>(() => {
     const m = new Map<string, FriendLine>();
     for (const t of db.txns) for (const s of t.splits || []) {
       if (!(s.share > 0)) continue;
       const e = m.get(s.name) || { name: s.name, phone: s.phone, due: 0, dueCount: 0, settled: 0, settledCount: 0, total: 0, count: 0 };
-      if (s.settled) { e.settled += s.share; e.settledCount++; } else { e.due += s.share; e.dueCount++; }
+      const rem = remainingOf(s);
+      const back = paidOf(s);
+      if (rem > 0) { e.due += rem; e.dueCount++; }
+      if (back > 0) { e.settled += back; e.settledCount++; }
       e.total += s.share; e.count++;
       if (!e.phone && s.phone) e.phone = s.phone;
       m.set(s.name, e);
@@ -460,10 +468,6 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
   const owing = people.filter((p) => p.due > 0).sort((a, b) => b.due - a.due);
   const done = people.filter((p) => !(p.due > 0)).sort((a, b) => b.settled - a.settled);
   const grand = round2(owing.reduce((a, o) => a + o.due, 0));
-  function settle(name: string) {
-    for (const t of db.txns) if (t.grp) for (const s of t.splits || []) if (s.name === name && !s.settled && s.share > 0 && s.pub) pushPayment(t.grp, phone10(s.phone), 'owner', s.share, `settled ${t.merchant}`);
-    ctx.update((d) => ({ ...d, txns: d.txns.map((t) => (t.splits?.some((s) => s.name === name && !s.settled) ? { ...t, splits: t.splits.map((s) => (s.name === name ? { ...s, settled: true } : s)) } : t)) }));
-  }
   async function remind(o: { name: string; total: number; items: string[] }) {
     const text = `Hi ${o.name.split(' ')[0]}, quick reminder: you owe me ${fmtINR(o.total)}.\n${o.items.slice(0, 8).join('\n')}`;
     try { await Share.share({ text, dialogTitle: `Remind ${o.name}` }); } catch { setMsg('Could not open share.'); }
@@ -480,13 +484,13 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
       </div>
       {people.length === 0 && <div className="empty">Nobody owes you anything right now.</div>}
       {owing.map((o) => (
-        <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => settle(o.name)} remind={() => remind({ name: o.name, total: o.due, items: duesFor(db, o.name, false).items })} wa={async () => { const d = duesFor(db, o.name, true); setMsg(await sendWhatsApp(o.name, d.total, d.items, d.phone)); }} />
+        <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => setSettleFor(o.name)} remind={() => remind({ name: o.name, total: o.due, items: duesFor(db, o.name, false).items })} wa={async () => { const d = duesFor(db, o.name, true); setMsg(await sendWhatsApp(o.name, d.total, d.items, d.phone)); }} />
       ))}
       {done.length > 0 && (
         <div>
           <div className="card-title" style={{ marginTop: 14 }}>All settled ({done.length})</div>
           {done.map((o) => (
-            <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => settle(o.name)} remind={() => remind({ name: o.name, total: 0, items: [] })} wa={() => { /* nothing left to ask for */ }} />
+            <FriendCard key={o.name} p={o} db={db} open={() => setOpen(o.name)} settle={() => setSettleFor(o.name)} remind={() => remind({ name: o.name, total: 0, items: [] })} wa={() => { /* nothing left to ask for */ }} />
           ))}
         </div>
       )}
@@ -501,6 +505,64 @@ export function FriendsScreen({ ctx }: { ctx: { db: DB; update: (fn: (d: DB) => 
         </div>
       )}
       {msg && <div className="notice">{msg}</div>}
+      {settleFor && <SettleSheet db={db} update={ctx.update} name={settleFor} close={() => setSettleFor(null)} done={(m) => setMsg(m)} />}
+    </div>
+  );
+}
+
+/* ---------- Settle: an amount received, spread over that person's oldest bills first ---------- */
+export function SettleSheet({ db, update, name, close, done }: { db: DB; update: (fn: (d: DB) => DB) => void; name: string; close: () => void; done: (msg: string) => void }) {
+  const rows = useMemo(() => personSplitRows(db.txns, name), [db.txns, name]);
+  const due = useMemo(() => rows.reduce((a, r) => a + Math.round(r.remaining * 100), 0) / 100, [rows]);
+  const [val, setVal] = useState(due ? String(due) : '');
+  useBack(true, close);
+  const amt = Math.max(0, Math.round((Number(val) || 0) * 100) / 100);
+  const plan = useMemo(() => planSettle(rows, amt), [rows, amt]);
+  const first = name.split(' ')[0];
+  const left = Math.max(0, Math.round((due - plan.applied) * 100) / 100);
+  const openCount = rows.filter((r) => r.remaining > 0).length;
+  function save() {
+    const lines = plan.lines.filter((l) => l.applied > 0);
+    if (!lines.length) return;
+    for (const l of lines) {
+      const t = db.txns.find((x) => x.id === l.txnId);
+      const sh = t?.splits?.find((x) => x.name === name);
+      if (t?.grp && sh?.pub) pushPayment(t.grp, phone10(sh.phone), 'owner', l.applied, `settled ${t.merchant}`);
+    }
+    update((d) => ({ ...d, txns: applySettle(d.txns, name, lines) }));
+    done(`${fmtINR(plan.applied)} settled with ${first}.${left > 0 ? ` ${fmtINR(left)} still pending.` : ' Nothing pending now.'}`);
+    close();
+  }
+  return (
+    <div className="sheet-backdrop" onClick={close}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-title">Settle with {first}</div>
+        <div className="sub">
+          {due > 0
+            ? `${fmtINR(due)} pending across ${openCount} bill${openCount === 1 ? '' : 's'}. Type what came back; the oldest bill clears first.`
+            : 'Nothing is pending.'}
+        </div>
+        <input className="input" inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="0" aria-label="Amount received" style={{ marginTop: 10, fontSize: 20, fontWeight: 700 }} />
+        <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+          {due > 0 && <button className="chip" onClick={() => setVal(String(due))}>Full {fmtINR(due)}</button>}
+          {[100, 500, 1000, 2000].filter((n) => n < due).map((n) => <button key={n} className="chip" onClick={() => setVal(String(n))}>{fmtINR(n)}</button>)}
+        </div>
+        {plan.lines.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <div className="sub">Goes on these bills, oldest first</div>
+            {plan.lines.map((l) => (
+              <div key={l.txnId} className="kv" style={{ padding: '6px 0' }}>
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.merchant} · {dayLabel(l.date)}</span>
+                <span style={{ whiteSpace: 'nowrap' }}>{fmtINR(l.applied)} {l.closes ? '· full' : `· ${fmtINR(Math.round((l.share - l.paidAfter) * 100) / 100)} left`}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {plan.left > 0 && <div className="notice">{fmtINR(plan.left)} is more than {first} owes, so only {fmtINR(plan.applied)} is recorded.</div>}
+        <div className="sub" style={{ marginTop: 10 }}>{left > 0 ? `${fmtINR(left)} will still be pending.` : due > 0 ? 'This clears everything.' : ''}</div>
+        <button className="btn-primary" style={{ marginTop: 10 }} disabled={!(plan.applied > 0)} onClick={save}>Settle {fmtINR(plan.applied)}</button>
+        <button className="btn-ghost" onClick={close}>Cancel</button>
+      </div>
     </div>
   );
 }
@@ -511,11 +573,26 @@ export function PersonSplits({ db, update, name, back, openDetail }: { db: DB; u
   const sum = useMemo(() => personSplitSummary(rows), [rows]);
   const [msg, setMsg] = useState('');
   const [hideSettled, setHideSettled] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [pdfAsk, setPdfAsk] = useState(false);
+  const [busy, setBusy] = useState('');
   useBack(true, back);
   const pub = duesFor(db, name, true);
-  function settle() {
-    for (const t of db.txns) if (t.grp) for (const s of t.splits || []) if (s.name === name && !s.settled && s.share > 0 && s.pub) pushPayment(t.grp, phone10(s.phone), 'owner', s.share, `settled ${t.merchant}`);
-    update((d) => ({ ...d, txns: d.txns.map((t) => (t.splits?.some((s) => s.name === name && !s.settled) ? { ...t, splits: t.splits.map((s) => (s.name === name ? { ...s, settled: true } : s)) } : t)) }));
+  async function makePdf(lang: SplitLang) {
+    setPdfAsk(false);
+    setBusy('pdf');
+    setMsg('');
+    try {
+      const m = splitPdfModel(rows, name, todayStr());
+      if (!m.lines.length) { setMsg('Nothing pending, so there is nothing to send.'); setBusy(''); return; }
+      const bytes = await buildSplitPdf(m, lang);
+      const fn = `split-${(name || 'person').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${m.from}-to-${m.to}-${lang}.pdf`;
+      const r = await shareSplitPdf(bytes, fn);
+      setMsg(r || 'PDF ready. Choose WhatsApp in the share sheet.');
+    } catch (e: any) {
+      setMsg('Could not make the PDF: ' + String(e?.message || e).slice(0, 90));
+    }
+    setBusy('');
   }
   const list = hideSettled ? rows.filter((r) => !r.settled) : rows;
   const first = name.split(' ')[0];
@@ -533,7 +610,8 @@ export function PersonSplits({ db, update, name, back, openDetail }: { db: DB; u
         </div>
         {sum.due > 0 && (
           <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            <button className="btn-small" onClick={settle}>✓ Mark all settled</button>
+            <button className="btn-small" onClick={() => setSettling(true)}>✓ Settle</button>
+            <button className="btn-small" disabled={busy === 'pdf'} onClick={() => setPdfAsk(true)}>{busy === 'pdf' ? 'PDF…' : '📄 PDF'}</button>
             {pub.total > 0 && <button className="btn-small" onClick={async () => setMsg(await sendWhatsApp(name, pub.total, pub.items, pub.phone))}>💬 WhatsApp due {fmtINR(pub.total)}</button>}
           </div>
         )}
@@ -555,7 +633,7 @@ export function PersonSplits({ db, update, name, back, openDetail }: { db: DB; u
                   <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtINR(r.share)}</span>
                 </div>
                 <div className="txn-meta">
-                  {dayLabel(r.date, r.time)} · bill {fmtINR(r.amount)} · your part {fmtINR(r.mine)} · {r.settled ? 'paid back ✓' : 'pending'}{r.pub ? ' · 📣' : ' · 🔒'}
+                  {dayLabel(r.date, r.time)} · bill {fmtINR(r.amount)} · your part {fmtINR(r.mine)} · {r.remaining <= 0 ? 'paid back ✓' : r.paid > 0 ? `${fmtINR(r.paid)} paid · ${fmtINR(r.remaining)} pending` : 'pending'}{r.pub ? ' · 📣' : ' · 🔒'}
                 </div>
               </div>
               {openDetail && <span style={{ color: 'var(--muted)', alignSelf: 'center' }}>›</span>}
@@ -565,6 +643,18 @@ export function PersonSplits({ db, update, name, back, openDetail }: { db: DB; u
         {list.length > 0 && <div className="sub" style={{ marginTop: 8 }}>Tap any expense to open it: original SMS or email, category, split and edit.</div>}
       </div>
       {msg && <div className="notice">{msg}</div>}
+      {settling && <SettleSheet db={db} update={update} name={name} close={() => setSettling(false)} done={(m) => setMsg(m)} />}
+      {pdfAsk && (
+        <div className="sheet-backdrop" onClick={() => setPdfAsk(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-title">PDF language</div>
+            <div className="sub">Only the bills still pending, with the date, amount, place, their share and your share. Amounts stay in English digits.</div>
+            <button className="btn-primary" style={{ marginTop: 10 }} onClick={() => void makePdf('hi')}>हिंदी में</button>
+            <button className="btn-primary" style={{ marginTop: 8 }} onClick={() => void makePdf('en')}>In English</button>
+            <button className="btn-ghost" onClick={() => setPdfAsk(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
